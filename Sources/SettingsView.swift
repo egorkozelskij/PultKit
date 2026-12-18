@@ -39,13 +39,14 @@ struct SettingsView: View {
     }
 
     @ObservedObject var board: Board
+    @ObservedObject var previews: SpacePreviews
     @State private var selectedPage: Page? = .general
-    @State private var copiedGestureURL: String?
     let setKeyboard: (Bool) -> Void
     let setLogin: (Bool) -> Void
+    let requestControlAccess: () -> Void
     let requestKeyboardAccess: () -> Void
-
-    private let gestureGuide = URL(string: "https://docs.folivora.ai/docs/trackpad-mouse/magic-mouse-trackpad/")!
+    let updateGestures: () -> Void
+    let updateThumbnails: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
@@ -71,7 +72,6 @@ struct SettingsView: View {
         .frame(minWidth: 660, minHeight: 400)
         .onChange(of: selectedPage) {
             board.cancelBoardShortcutRecording()
-            copiedGestureURL = nil
         }
     }
 
@@ -92,6 +92,11 @@ struct SettingsView: View {
                     Text(error).font(.callout).foregroundStyle(.secondary)
                 }
                 Toggle("Show display names on cards", isOn: $board.showsDisplayNames)
+                Toggle("Show Space thumbnails", isOn: $board.thumbnailsEnabled)
+                    .onChange(of: board.thumbnailsEnabled) { updateThumbnails() }
+                if board.thumbnailsEnabled && !previews.authorized {
+                    Button("Allow screen recording for thumbnails") { previews.requestPermission() }
+                }
             }
             Section("Permissions") {
                 LabeledContent("Control your Mac") {
@@ -99,7 +104,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 if !board.authorized {
-                    Button("Open Privacy & Security") { board.system.requestAccess() }
+                    Button("Open Privacy & Security", action: requestControlAccess)
                 } else if !board.keyboardAvailable {
                     Button("Allow keyboard shortcuts", action: requestKeyboardAccess)
                 }
@@ -152,32 +157,22 @@ struct SettingsView: View {
     private var trackpad: some View {
         Form {
             Section {
-                Toggle("Allow gestures from BetterTouchTool", isOn: $board.gestureEnabled)
+                Toggle("Use four-finger trackpad swipes", isOn: $board.gestureEnabled)
+                    .onChange(of: board.gestureEnabled) { updateGestures() }
+                if board.gestureEnabled && !board.trackpadAvailable {
+                    Text("No supported trackpad was detected.").foregroundStyle(.secondary)
+                }
             } footer: {
-                Text("Assign Open URL in BetterTouchTool to each gesture. If a gesture also triggers a macOS action, turn off that gesture in System Settings.")
+                Text("Swipe up with four fingers to open the board and down to close it. If macOS also handles a gesture, turn it off in Trackpad settings.")
             }
             Section {
-                gestureLink("Four-finger swipe up", url: "spaceboard://show")
-                gestureLink("Four-finger swipe down", url: "spaceboard://hide")
-                Link("BetterTouchTool gesture setup", destination: gestureGuide)
+                LabeledContent("Four-finger swipe up", value: String(localized: "Open board"))
+                LabeledContent("Four-finger swipe down", value: String(localized: "Close"))
             }
         }
         .formStyle(.grouped)
     }
 
-    private func gestureLink(_ title: LocalizedStringKey, url: String) -> some View {
-        LabeledContent {
-            Button {
-                NSPasteboard.general.clearContents()
-                copiedGestureURL = NSPasteboard.general.setString(url, forType: .string) ? url : nil
-            } label: {
-                Text(copiedGestureURL == url ? "Copied" : "Copy URL")
-            }
-        } label: {
-            Text(title)
-            Text(verbatim: url).monospaced().textSelection(.enabled)
-        }
-    }
 }
 
 struct SupportView: View {

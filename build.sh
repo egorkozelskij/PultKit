@@ -41,7 +41,7 @@ arch="${SPACEBOARD_ARCH:-$(uname -m)}"
 case "$arch" in arm64|x86_64|universal) ;; *) printf 'Unsupported architecture.\n' >&2; exit 1;; esac
 compile() {
     xcrun swiftc -swift-version 6 -O -target "$1-apple-macos15.0" \
-        -framework AppKit -framework SwiftUI -framework ApplicationServices -framework ServiceManagement \
+        -framework AppKit -framework SwiftUI -framework ApplicationServices -framework ServiceManagement -framework ScreenCaptureKit -framework IOKit \
         "$project"/Sources/*.swift -o "$2"
 }
 if [[ "$arch" == universal ]]; then

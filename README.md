@@ -10,7 +10,7 @@
 
 [Build and install](#install) · [Keyboard and gestures](#use-the-board) · [Support](#settings-and-support)
 
-Spaceboard puts macOS desktops and full-screen windows on one two-dimensional board. The layout is shared across displays, so a Space keeps its place on the board when macOS moves it to another monitor. Use the board with the mouse, the keyboard, or a trackpad gesture assigned in BetterTouchTool.
+Spaceboard puts macOS desktops and full-screen windows on one two-dimensional board. The layout is shared across displays, so a Space keeps its place on the board when it moves to another monitor. Open the board with a four-finger swipe, the keyboard, or the menu bar.
 
 ![Spaceboard grid with example workspaces across a built-in and an external display](docs/images/board.png)
 
@@ -74,22 +74,31 @@ Choose the app’s language in **System Settings → General → Language & Regi
 | Switch | Click a card or press Return |
 | Dismiss | Press Esc or click outside the palette |
 | Rearrange or assign a shortcut | Choose the sliders button, then drag a card or click it. **Move** lets you select the destination directly |
+| Pin an app or desktop | Open the layout editor, select an item in the right-hand list, then choose a cell |
 | Set a shortcut | In edit mode, click the card, then press the desired keys. Include Command, Option, or Control |
 | Remove a shortcut | In edit mode, select the card and choose **Remove shortcut** |
 
 ### Open and close the board with four-finger swipes
 
-In **Settings → Trackpad**, enable **Allow gestures from BetterTouchTool**. In [BetterTouchTool](https://folivora.ai/), assign **Open URL** to **Four Finger Swipe Up** with `spaceboard://show` and to **Four Finger Swipe Down** with `spaceboard://hide`. If macOS also handles either gesture, disable that gesture in **System Settings → Trackpad → More Gestures**.
+In **Settings → Trackpad**, enable **Use four-finger trackpad swipes**. Swipe up to open the board and down to close it. Spaceboard reads trackpad input directly. If macOS also handles either gesture, turn off that system gesture in **System Settings → Trackpad → More Gestures**.
+
+### Space thumbnails
+
+Enable **Show Space thumbnails** in **Settings → General** and grant screen recording permission. Spaceboard keeps thumbnail images in memory. Full-screen windows can show previews from other Spaces. A regular desktop shows its last captured preview after you visit it.
 
 ### Multiple displays
 
-The board holds one set of coordinates, independent of display. To show where each Space currently lives, enable **Show display names on cards** in **Settings → General**. The app makes a best-effort match when a single full-screen window for an app is recreated. Multiple recreated full-screen windows from the same app may need to be arranged again. For predictable native switching with two monitors, enable **Displays have separate Spaces** in macOS Mission Control settings.
+The board holds one set of coordinates, independent of display. To show where each Space currently lives, enable **Show display names on cards** in **Settings → General**. For predictable native switching with two monitors, enable **Displays have separate Spaces** in macOS Mission Control settings.
 
-Per-Space shortcuts target the exact full-screen window and use macOS’s Control+arrow navigation as a fallback. Clicking a card can fall back to Mission Control. Spaceboard uses SkyLight to list Spaces and activate windows on them. A macOS update can change those interfaces.
+To move a Space, drag its card out of the board onto the destination display or right-click it and choose **Move to display**. Spaceboard briefly uses Mission Control to complete the transfer. Each display must keep at least one regular desktop.
+
+The grid belongs to you and starts empty. Open apps and desktops appear separately. Each app has one entry, with individual windows in its **Windows** menu. Pinned apps keep their cells and shortcuts when they close or restart. A muted icon and red dot mark a pin without an open window.
+
+An app shortcut prefers its remembered window when available. It can reconnect to another window of that app after a restart. Spaceboard checks the visible Space and focused window after switching. When a direct switch fails, Mission Control can select the target Space and may appear briefly. The native Control+arrow shortcut can also move to an adjacent Space. A macOS update can change the SkyLight interfaces used to list Spaces and activate windows.
 
 ## Settings and support
 
-Open **Settings** from the grid icon in the menu bar, the gear in the palette, or the Spaceboard app in Applications. Choose a section in the left sidebar. **General** has permissions, login launch, and display labels, which are hidden by default. In **Shortcuts**, record a global shortcut for opening the board and toggle ⌘Tab and per-Space shortcuts independently. In **Trackpad**, manage the gesture integration. Keyboard and gesture access can be used together. **Support** links to GitHub and to the creator’s Lava.top page for optional tips.
+Open **Settings** from the grid icon in the menu bar, the gear in the palette, or the Spaceboard app in Applications. Choose a section in the left sidebar. **General** has permissions, login launch, display labels, and thumbnails. In **Shortcuts**, record a global shortcut for opening the board and toggle ⌘Tab and per-Space shortcuts independently. **Trackpad** controls four-finger swipes. **Support** links to GitHub and to the creator’s Lava.top page for optional tips.
 
 <!-- support-links:start -->
 [★ Star Spaceboard on GitHub](https://github.com/egorkozelskij/egorkozelskij-mac-spaceboard) · [♡ Send a tip on Lava.top](https://app.lava.top/egorkozelskij)
@@ -99,7 +108,7 @@ Open **Settings** from the grid icon in the menu bar, the gear in the palette, o
 
 *The palette preview uses fictional workspaces and macOS app icons. The Support preview shows the locally built Settings tab.*
 
-Your layout is stored in `~/Library/Application Support/Spaceboard/board.json`. On the first run, Spaceboard can read an existing local MacGrid arrangement to seed the board. There is no dependency on MacGrid, and the original settings are left in place.
+Your layout is stored in `~/Library/Application Support/Spaceboard/board.json`. When upgrading from an earlier Spaceboard layout, Spaceboard backs up the old layout, preserves assigned shortcuts, and consolidates extra automatically added windows into one app entry.
 
 ## Release packaging
 
