@@ -115,6 +115,7 @@ struct SettingsView: View {
                 Toggle("Use ⌘Tab for Spaces", isOn: Binding(get: { board.keyboardEnabled }, set: { enabled in
                     setKeyboard(enabled)
                 }))
+                Toggle("Use ⌃Tab to switch recent apps", isOn: $board.controlTabEnabled)
                 Toggle("Enable per-Space shortcuts", isOn: $board.spaceShortcutsEnabled)
             }
             Section {

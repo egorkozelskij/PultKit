@@ -22,6 +22,7 @@ Spaceboard puts macOS desktops and full-screen windows on one two-dimensional bo
 - Saves your arrangement locally. Drag a card to a new cell or swap two occupied cells. The app preserves placements for temporarily unavailable Spaces.
 - Opens a searchable palette from the menu bar, `⌥⇧⌘M`, or the local URL `spaceboard://show`.
 - Optionally takes over `⌘Tab` to navigate the board. Tap once to return to a recent app or Space. Hold Command and tap Tab to advance in reading order. Hold Tab to repeat, use the arrows to move in two dimensions, then release Command to switch.
+- Enable `⌃Tab` in **Settings → Shortcuts** to return to the last app without opening the board. Both quick shortcuts remember windows and prefer a recent window on the current display if the last window is already visible on another display.
 - Lets you record a global keyboard shortcut for any Space. You can give a familiar workspace a shortcut such as `⌘1`, or pick a combination that avoids conflicts with shortcuts you already use.
 - Supports English, Russian, and Simplified Chinese.
 - Runs locally and is free to use. It has no account requirement, advertising, or telemetry. GitHub and donation links open only when you choose them.

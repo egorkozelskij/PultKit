@@ -34,6 +34,7 @@
 "macOS did not confirm the switch to “%@”. Try again." = "macOS did not confirm the switch to “%@”. Try again.";
 "Open board" = "Open board";
 "Use ⌘Tab for Spaces" = "Use ⌘Tab for Spaces";
+"Use ⌃Tab to switch recent apps" = "Use ⌃Tab to switch recent apps";
 "Control your Mac" = "Control your Mac";
 "Open at login" = "Open at login";
 "Quit Spaceboard" = "Quit Spaceboard";

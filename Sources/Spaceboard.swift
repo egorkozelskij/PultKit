@@ -62,16 +62,20 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
     private var localClickMonitor: Any?
     private var lastSpace: String?
     private var activeSpace: String?
-    private var frontApp: (NSRunningApplication, String)?
-    private var previousApp: (NSRunningApplication, String)?
-    private var quickReturnApp: NSRunningApplication?
-    private var activationObserver: NSObjectProtocol?
+    private var recentFocus: [AppFocus] = []
+    private var quickReturn: AppFocus?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var windowObserver: AXObserver?
+    private var observedPID: pid_t?
     private var commandSession = false
+    private var commandPaletteShown = false
+    private var paletteTimer: Timer?
     private var switchInProgress = false
     private var eventTap: CFMachPort?
     private var tapSource: CFRunLoopSource?
     private var poll: Timer?
     private var tabIsDown = false
+    private var controlTabIsDown = false
     private var recordedKeysDown: Set<UInt16> = []
     private var repeatTimer: Timer?
 
@@ -121,13 +125,13 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         }
         refreshLogin()
         updateMenu()
-        refreshHistory()
-        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trackFrontApp() }
+        workspaceObservers = [NSWorkspace.didActivateApplicationNotification,
+                              NSWorkspace.activeSpaceDidChangeNotification].map { name in
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) {
+                [weak self] _ in MainActor.assumeIsolated { self?.refreshHistory() }
+            }
         }
-        trackFrontApp()
+        refreshHistory()
         startTap()
         poll = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -155,14 +159,16 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         poll?.invalidate()
         repeatTimer?.invalidate()
+        paletteTimer?.invalidate()
         stopOutsideClickMonitoring()
-        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        workspaceObservers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+        stopObservingWindow()
         if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
         if let eventTap { CFMachPortInvalidate(eventTap) }
     }
 
     private func tick() {
-        if palette?.isVisible != true && !switchInProgress { refreshHistory() }
+        refreshHistory()
         let permission = board.system.hasAccess
         if permission != board.authorized { board.authorized = permission }
         if permission && eventTap == nil { startTap() }
@@ -174,19 +180,61 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
     }
 
     private func refreshHistory() {
+        guard palette?.isVisible != true, !switchInProgress else { return }
         let list = board.system.snapshot()
-        guard let id = board.system.activeID(in: list), id != activeSpace else { return }
-        lastSpace = activeSpace
-        activeSpace = id
+        if let id = board.system.activeID(in: list), id != activeSpace {
+            lastSpace = activeSpace
+            activeSpace = id
+        }
+        guard let app = NSWorkspace.shared.frontmostApplication, app.activationPolicy == .regular else { return }
+        observeWindow(of: app)
+        let window = board.system.focusedWindow(of: app)
+        // Some apps briefly report no window while activating or changing Spaces.
+        if window == nil, recentFocus.first?.app.processIdentifier == app.processIdentifier,
+           recentFocus.first?.window != nil { return }
+        let focus = AppFocus(app: app, window: window, spaceID: activeSpace)
+        let spaceID = board.system.space(of: focus, in: list)?.id ?? activeSpace
+        remember(AppFocus(app: app, window: window, spaceID: spaceID))
     }
 
-    private func trackFrontApp() {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              app.activationPolicy == .regular,
-              app.processIdentifier != frontApp?.0.processIdentifier,
-              let spaceID = board.system.activeID(in: board.system.snapshot()) else { return }
-        previousApp = frontApp
-        frontApp = (app, spaceID)
+    private func remember(_ focus: AppFocus) {
+        if let first = recentFocus.first, first.matches(focus), first.spaceID == focus.spaceID { return }
+        recentFocus.removeAll { $0.app.isTerminated || $0.matches(focus) }
+        recentFocus.insert(focus, at: 0)
+        if recentFocus.count > 64 { recentFocus.removeLast() }
+    }
+
+    private func observeWindow(of app: NSRunningApplication) {
+        let pid = app.processIdentifier
+        guard observedPID != pid else { return }
+        stopObservingWindow()
+        var observer: AXObserver?
+        let callback: AXObserverCallback = { _, _, _, context in
+            guard let context else { return }
+            let controller = Unmanaged<Spaceboard>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { controller.refreshHistory() }
+        }
+        guard AXObserverCreate(pid, callback, &observer) == .success, let observer else { return }
+        let root = AXUIElementCreateApplication(pid)
+        guard AXObserverAddNotification(observer, root, kAXFocusedWindowChangedNotification as CFString,
+                                        Unmanaged.passUnretained(self).toOpaque()) == .success else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        windowObserver = observer
+        observedPID = pid
+    }
+
+    private func stopObservingWindow() {
+        if let windowObserver {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(windowObserver), .commonModes)
+        }
+        windowObserver = nil
+        observedPID = nil
+    }
+
+    private func recentAppTarget() -> AppFocus? {
+        board.system.recentAppTarget(from: recentFocus,
+                                     frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                                     activeID: activeSpace, in: board.system.snapshot())
     }
 
     @objc private func openPalette() { show() }
@@ -368,9 +416,12 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
 
     private func hide() {
         commandSession = false
+        commandPaletteShown = false
+        paletteTimer?.invalidate()
+        paletteTimer = nil
         repeatTimer?.invalidate()
         repeatTimer = nil
-        quickReturnApp = nil
+        quickReturn = nil
         board.recording = nil
         stopOutsideClickMonitoring()
         palette?.orderOut(nil)
@@ -397,6 +448,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
                 lastSpace = activeSpace
                 activeSpace = id
             }
+            if failure == nil { refreshHistory() }
             if failure != nil, !allowsMissionControl {
                 // Keep the destination available for an explicit click if the direct switch failed.
                 show()
@@ -428,36 +480,55 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
 
     private func finishCommandSession() {
         guard commandSession else { return }
-        commandSession = false
-        repeatTimer?.invalidate()
-        repeatTimer = nil
-        if let app = quickReturnApp, !app.isTerminated {
-            hide()
-            app.activate()
-        } else if let selected = board.selected { choose(selected) }
+        if let target = quickReturn, !commandPaletteShown || board.query.isEmpty { returnToApp(target) }
+        else if commandPaletteShown, let selected = board.selected { choose(selected) }
+        else if let lastSpace { choose(lastSpace) }
         else { hide() }
     }
 
     private func commandTab(backward: Bool) {
         guard !switchInProgress else { return }
         if commandSession {
-            quickReturnApp = nil
+            showCommandPalette()
+            quickReturn = nil
             board.stepTab(backward: backward)
             return
         }
         refreshHistory()
-        show()
         commandSession = true
+        if backward {
+            showCommandPalette(backward: true)
+        } else {
+            quickReturn = recentAppTarget()
+            paletteTimer = Timer.scheduledTimer(withTimeInterval: 0.18, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.showCommandPalette() }
+            }
+        }
+    }
+
+    private func showCommandPalette(backward: Bool = false) {
+        guard commandSession, !commandPaletteShown else { return }
+        show()
+        commandPaletteShown = true
         if let activeSpace, board.matches.contains(where: { $0.id == activeSpace }) {
             board.selected = activeSpace
         }
-        if !backward, let previousApp, !previousApp.0.isTerminated,
-           previousApp.1 == activeSpace {
-            quickReturnApp = previousApp.0
-        } else if !backward, let lastSpace, board.matches.contains(where: { $0.id == lastSpace }) {
-            board.selected = lastSpace
+        let recentSpace = quickReturn.flatMap { board.system.space(of: $0, in: board.spaces)?.id }
+        if !backward, let id = recentSpace ?? lastSpace, board.matches.contains(where: { $0.id == id }) {
+            board.selected = id
         } else {
             board.stepTab(backward: backward)
+        }
+    }
+
+    private func returnToApp(_ target: AppFocus) {
+        guard !switchInProgress else { return }
+        hide()
+        switchInProgress = true
+        Task { @MainActor in
+            _ = await board.system.activate(target)
+            switchInProgress = false
+            refreshHistory()
         }
     }
 
@@ -490,7 +561,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
     }
 
     private func navigate(code: UInt16, flags: CGEventFlags) -> Bool {
-        if [36, 48, 76, 123, 124, 125, 126].contains(code) { quickReturnApp = nil }
+        if [36, 48, 76, 123, 124, 125, 126].contains(code) { quickReturn = nil }
         switch code {
         case 36, 76:
             if let selected = board.selected { choose(selected) }
@@ -536,13 +607,22 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         let flags = event.flags.intersection(Shortcut.mask)
         if type == .flagsChanged {
-            if commandSession && !flags.contains(.maskCommand) {
+            if (code == 54 || code == 55), !flags.contains(.maskCommand) {
                 DispatchQueue.main.async { [weak self] in self?.finishCommandSession() }
             }
             return false
         }
         if type == .keyUp {
             if recordedKeysDown.remove(code) != nil { return true }
+            if code == 48, controlTabIsDown {
+                controlTabIsDown = false
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.switchInProgress else { return }
+                    self.refreshHistory()
+                    if let target = self.recentAppTarget() { self.returnToApp(target) }
+                }
+                return true
+            }
             if code == 48, tabIsDown {
                 tabIsDown = false
                 repeatTimer?.invalidate()
@@ -557,7 +637,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         if board.recording != nil || board.recordingBoardShortcut {
             return captureGlobalShortcut(event, code: code, repeats: repeats)
         }
-        if code == 53, !board.editing, palette?.isVisible == true {
+        if code == 53, !board.editing, commandSession || palette?.isVisible == true {
             if !repeats { DispatchQueue.main.async { [weak self] in self?.hide() } }
             return true
         }
@@ -581,7 +661,10 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 if code == 53 { self.hide() }
-                else { _ = self.navigate(code: code, flags: flags) }
+                else {
+                    self.showCommandPalette()
+                    _ = self.navigate(code: code, flags: flags)
+                }
             }
             return true
         }
@@ -596,6 +679,10 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
                     })?.spaceID { choose(id) }
                 }
             }
+            return true
+        }
+        if board.controlTabEnabled, code == 48, flags == .maskControl {
+            if !repeats { controlTabIsDown = true }
             return true
         }
         return false

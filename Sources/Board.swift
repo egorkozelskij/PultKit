@@ -73,6 +73,9 @@ final class Board: ObservableObject {
     @Published var keyboardEnabled = UserDefaults.standard.bool(forKey: "keyboardEnabled") {
         didSet { if canWrite { UserDefaults.standard.set(keyboardEnabled, forKey: "keyboardEnabled") } }
     }
+    @Published var controlTabEnabled = UserDefaults.standard.bool(forKey: "controlTabEnabled") {
+        didSet { if canWrite { UserDefaults.standard.set(controlTabEnabled, forKey: "controlTabEnabled") } }
+    }
     @Published var spaceShortcutsEnabled = UserDefaults.standard.object(forKey: "spaceShortcutsEnabled") as? Bool
         ?? UserDefaults.standard.bool(forKey: "keyboardEnabled") {
         didSet { if canWrite { UserDefaults.standard.set(spaceShortcutsEnabled, forKey: "spaceShortcutsEnabled") } }

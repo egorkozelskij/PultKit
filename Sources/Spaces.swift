@@ -17,6 +17,18 @@ struct Space: Identifiable {
     var previewIcon: NSImage? = nil
 }
 
+struct AppFocus {
+    let app: NSRunningApplication
+    let window: AXUIElement?
+    let spaceID: String?
+
+    func matches(_ other: AppFocus) -> Bool {
+        guard app.processIdentifier == other.app.processIdentifier else { return false }
+        if let window, let otherWindow = other.window { return CFEqual(window, otherWindow) }
+        return window == nil && other.window == nil && spaceID == other.spaceID
+    }
+}
+
 @MainActor
 final class Spaces {
     static let navigationEventTag: Int64 = 0x5350_4143_4542
@@ -25,6 +37,8 @@ final class Spaces {
     private let connection: MainConnection?
     private let copySpaces: CopySpaces?
     private let activeSpace: (@convention(c) (Int32) -> UInt64)?
+    private let copyWindowSpaces: (@convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?)?
+    private let windowNumber: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError)?
 
     init() {
         let path = "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight"
@@ -35,6 +49,12 @@ final class Spaces {
         copySpaces = copy.map { unsafeBitCast($0, to: CopySpaces.self) }
         activeSpace = library.flatMap { dlsym($0, "SLSGetActiveSpace") }.map {
             unsafeBitCast($0, to: (@convention(c) (Int32) -> UInt64).self)
+        }
+        copyWindowSpaces = library.flatMap { dlsym($0, "SLSCopySpacesForWindows") }.map {
+            unsafeBitCast($0, to: (@convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?).self)
+        }
+        windowNumber = dlsym(dlopen(nil, RTLD_LAZY), "_AXUIElementGetWindow").map {
+            unsafeBitCast($0, to: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError).self)
         }
     }
 
@@ -140,14 +160,137 @@ final class Spaces {
         }
     }
 
+    func focusedWindow(of app: NSRunningApplication) -> AXUIElement? {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.1)
+        return attribute(root, kAXFocusedWindowAttribute).flatMap {
+            CFGetTypeID($0) == AXUIElementGetTypeID() ? unsafeDowncast($0, to: AXUIElement.self) : nil
+        }
+    }
+
+    func recentAppTarget(from history: [AppFocus], frontPID: pid_t?, activeID: String?,
+                         in spaces: [Space]) -> AppFocus? {
+        guard let lastApp = history.first(where: { !$0.app.isTerminated && $0.app.processIdentifier != frontPID })
+        else { return nil }
+        let windows = history.lazy.filter { $0.app.processIdentifier == lastApp.app.processIdentifier }
+        let previous = windows.first(where: { hasWindow($0) }) ?? lastApp
+        let current = history.first { $0.app.processIdentifier == frontPID }.flatMap { space(of: $0, in: spaces) }
+            ?? spaces.first { $0.id == activeID }
+        // Prefer a remembered local window when the last window is already visible elsewhere.
+        if let current, let last = space(of: previous, in: spaces), last.current, last.displayID != current.displayID,
+           let local = windows.first(where: { focus in
+               guard let space = space(of: focus, in: spaces), space.displayID == current.displayID else { return false }
+               return hasWindow(focus) || space.app?.processIdentifier == focus.app.processIdentifier
+           }) {
+            return local
+        }
+        return previous
+    }
+
+    private func hasWindow(_ focus: AppFocus) -> Bool {
+        focus.window.map { attribute($0, kAXRoleAttribute) != nil } ?? false
+    }
+
+    func space(of focus: AppFocus, in spaces: [Space]) -> Space? {
+        guard let window = focus.window else { return spaces.first { $0.id == focus.spaceID } }
+        let nativeIDs = spaceIDs(of: window)
+        let candidates = spaces.filter { nativeIDs.contains($0.nativeID) }
+        let screen = screen(of: window)
+        let display = screen.flatMap(displayID)
+        if candidates.count == 1 { return candidates.first }
+        return candidates.first { $0.displayID == display && $0.current }
+            ?? candidates.first { $0.id == focus.spaceID }
+            ?? candidates.first
+            ?? spaces.first { $0.id == focus.spaceID && (display == nil || $0.displayID == display) }
+            ?? spaces.first { $0.current && $0.displayID == display }
+    }
+
+    private func spaceIDs(of window: AXUIElement) -> Set<Int> {
+        var id: CGWindowID = 0
+        guard let windowNumber, windowNumber(window, &id) == .success, id != 0,
+              let connection, let copyWindowSpaces,
+              let numbers = copyWindowSpaces(connection(), 0x7, [NSNumber(value: id)] as CFArray)?
+                .takeRetainedValue() as? [NSNumber] else { return [] }
+        return Set(numbers.map(\.intValue))
+    }
+
+    private func screen(of window: AXUIElement) -> NSScreen? {
+        guard let position = axPoint(window), let size = axSize(window) else { return nil }
+        let frame = CGRect(origin: position, size: size)
+        return NSScreen.screens.compactMap { screen -> (NSScreen, CGFloat)? in
+            guard let id = Self.screenID(screen) else { return nil }
+            let overlap = frame.intersection(CGDisplayBounds(id))
+            return overlap.isNull || overlap.isEmpty ? nil : (screen, overlap.width * overlap.height)
+        }.max { $0.1 < $1.1 }?.0
+    }
+
+    private func window(for space: Space, in app: NSRunningApplication) -> AXUIElement? {
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.1)
+        let windows = attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        return windows.first { spaceIDs(of: $0).contains(space.nativeID) }
+    }
+
+    private func raise(_ window: AXUIElement, in app: NSRunningApplication) -> Bool {
+        AXUIElementSetMessagingTimeout(window, 0.1)
+        if attribute(window, kAXMinimizedAttribute) as? Bool == true {
+            _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+        guard AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success else { return false }
+        _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        return app.isActive || app.activate()
+    }
+
+    private func focusWindow(_ window: AXUIElement, in app: NSRunningApplication) async -> Bool {
+        guard raise(window, in: app) else { return false }
+        for attempt in 0..<4 {
+            if app.isActive, let focused = focusedWindow(of: app), CFEqual(focused, window) { return true }
+            try? await Task.sleep(for: .milliseconds(45))
+            if attempt == 0 { _ = raise(window, in: app) }
+        }
+        return app.isActive && focusedWindow(of: app).map { CFEqual($0, window) } == true
+    }
+
+    func activate(_ focus: AppFocus) async -> Bool {
+        let app = focus.app
+        guard !app.isTerminated else { return false }
+        let live = snapshot()
+        let target = space(of: focus, in: live)
+        guard let window = focus.window, hasWindow(focus) else {
+            if let target, target.app?.processIdentifier == app.processIdentifier {
+                return await activate(target.id, allowsMissionControl: false) == nil
+            }
+            return app.activate()
+        }
+
+        if let target, !target.current {
+            if focusedDisplay(in: live) != target.displayID,
+               raise(window, in: app), await waitUntilVisible(target.id, attempts: 5) {
+                return await focusWindow(window, in: app)
+            }
+            if await activate(target.id, allowsMissionControl: false) != nil {
+                // Raising an exact window can succeed even when a native Space shortcut cannot.
+                guard raise(window, in: app), await waitUntilVisible(target.id, attempts: 8) else { return false }
+            }
+        }
+        return await focusWindow(window, in: app)
+    }
+
     func activate(_ id: String, allowsMissionControl: Bool) async -> String? {
         guard hasAccess else { return localized("Allow Spaceboard to control your Mac in Privacy & Security.") }
         let initial = snapshot()
         guard let target = initial.first(where: { $0.id == id })
         else { return localized("This Space is currently unavailable.") }
 
+        let targetWindow = target.app.flatMap { window(for: target, in: $0) }
         if target.current {
-            target.app?.activate()
+            if let app = target.app {
+                if let targetWindow {
+                    if await focusWindow(targetWindow, in: app) { return nil }
+                    return localized("macOS did not confirm the switch to “%@”. Try again.", target.name)
+                }
+                app.activate()
+            }
             return nil
         }
 
@@ -158,7 +301,12 @@ final class Spaces {
             return nil
         }
 
-        if await moveWithKeyboard(to: target) { return nil }
+        if await moveWithKeyboard(to: target) {
+            if let app = target.app, let targetWindow { _ = await focusWindow(targetWindow, in: app) }
+            return nil
+        }
+        if let app = target.app, let targetWindow, raise(targetWindow, in: app),
+           await waitUntilVisible(id, attempts: 8) { return nil }
         if !allowsMissionControl {
             return localized("Could not switch directly. Click the card to try with Mission Control.")
         }
