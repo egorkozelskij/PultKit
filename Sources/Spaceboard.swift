@@ -151,6 +151,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
             switch url.host {
             case "settings": openSettings()
             case "show" where board.gestureEnabled: show()
+            case "hide" where board.gestureEnabled: hide()
             default: break
             }
         }
@@ -427,12 +428,12 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         palette?.orderOut(nil)
     }
 
-    private func choose(_ id: String, allowsMissionControl: Bool = false) {
+    private func choose(_ id: String, allowsMissionControl: Bool = false, showsFailure: Bool = true) {
         guard !switchInProgress else { return }
         board.status = nil
         guard board.system.hasAccess else {
             board.status = localized("Spaceboard needs permission to switch Spaces.")
-            show()
+            if showsFailure { show() }
             return
         }
         switchInProgress = true
@@ -449,7 +450,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
                 activeSpace = id
             }
             if failure == nil { refreshHistory() }
-            if failure != nil, !allowsMissionControl {
+            if failure != nil, !allowsMissionControl, showsFailure {
                 // Keep the destination available for an explicit click if the direct switch failed.
                 show()
                 board.selected = id
@@ -676,7 +677,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
                     board.refresh()
                     if let id = board.placements.first(where: {
                         $0.shortcut?.matches(code: code, flags: flags) == true
-                    })?.spaceID { choose(id) }
+                    })?.spaceID { choose(id, showsFailure: false) }
                 }
             }
             return true

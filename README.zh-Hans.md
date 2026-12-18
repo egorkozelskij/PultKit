@@ -76,15 +76,15 @@ open /Applications/Spaceboard.app
 | 设置快捷键 | 在编辑模式下点击卡片，按下包含 Command、Option 或 Control 的组合键 |
 | 移除快捷键 | 在编辑模式下选择卡片，再点**移除快捷键** |
 
-### 四指上滑打开面板
+### 用四指滑动打开和关闭面板
 
-在**设置 → 触控板**中允许通过 BetterTouchTool 手势打开面板，并复制 Spaceboard 的地址。在 [BetterTouchTool](https://folivora.ai/) 中，为 **Four Finger Swipe Up** 指定 **Open URL** 操作，地址填写 `spaceboard://show`。如果调度中心也同时打开，请在**系统设置 → 触控板 → 更多手势**中关闭调度中心的四指上滑。macOS 的横向切换手势仍可照常使用。
+在**设置 → 触控板**中启用 BetterTouchTool 手势。在 [BetterTouchTool](https://folivora.ai/) 中，为 **Four Finger Swipe Up** 分配 **Open URL** 操作，地址填写 `spaceboard://show`，并为 **Four Finger Swipe Down** 分配 `spaceboard://hide`。如果 macOS 也响应其中某个手势，请在**系统设置 → 触控板 → 更多手势**中关闭该手势。
 
 ### 使用多台显示器
 
 卡片在同一份布局里各自保存位置，如需查看空间当前所在的显示器，请在**设置 → 通用**中开启**在卡片上显示显示器名称**。当某个应用只有一个全屏窗口时，Spaceboard 会尝试在该窗口重建后恢复卡片位置。如果同一应用重建了多个全屏窗口，可能需要重新排列卡片。为使 macOS 在多台显示器上的切换行为更可预测，请在调度中心设置中开启**显示器具有单独的空间**。
 
-使用快捷键时，Spaceboard 会激活目标全屏应用，或使用 macOS 的 Control 加方向键切换空间。如果快捷键无法直接切换，Spaceboard 会选中目标卡片。点击该卡片可以通过调度中心切换。Spaceboard 通过只读的 SkyLight 接口获取空间列表，并通过系统输入或辅助功能切换空间。macOS 更新可能改变这些接口。
+空间快捷键会激活指定的全屏窗口。无法直接切换时，Spaceboard 会尝试使用 macOS 的 Control 加方向键。点击卡片时也可通过调度中心切换。Spaceboard 使用 SkyLight 获取空间列表并激活窗口。macOS 更新可能改变这些接口。
 
 ## 设置和支持
 

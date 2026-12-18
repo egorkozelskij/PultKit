@@ -40,12 +40,11 @@ struct SettingsView: View {
 
     @ObservedObject var board: Board
     @State private var selectedPage: Page? = .general
-    @State private var copiedGestureURL = false
+    @State private var copiedGestureURL: String?
     let setKeyboard: (Bool) -> Void
     let setLogin: (Bool) -> Void
     let requestKeyboardAccess: () -> Void
 
-    private let gestureURL = "spaceboard://show"
     private let gestureGuide = URL(string: "https://docs.folivora.ai/docs/trackpad-mouse/magic-mouse-trackpad/")!
 
     var body: some View {
@@ -72,7 +71,7 @@ struct SettingsView: View {
         .frame(minWidth: 660, minHeight: 400)
         .onChange(of: selectedPage) {
             board.cancelBoardShortcutRecording()
-            copiedGestureURL = false
+            copiedGestureURL = nil
         }
     }
 
@@ -155,23 +154,29 @@ struct SettingsView: View {
             Section {
                 Toggle("Allow gestures from BetterTouchTool", isOn: $board.gestureEnabled)
             } footer: {
-                Text("In BetterTouchTool, assign Open URL to your preferred gesture. Four Finger Swipe Up works well when Mission Control’s swipe is turned off.")
+                Text("Assign Open URL in BetterTouchTool to each gesture. If a gesture also triggers a macOS action, turn off that gesture in System Settings.")
             }
             Section {
-                LabeledContent {
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        copiedGestureURL = NSPasteboard.general.setString(gestureURL, forType: .string)
-                    } label: {
-                        Text(copiedGestureURL ? "Copied" : "Copy URL")
-                    }
-                } label: {
-                    Text(verbatim: gestureURL).monospaced().textSelection(.enabled)
-                }
+                gestureLink("Four-finger swipe up", url: "spaceboard://show")
+                gestureLink("Four-finger swipe down", url: "spaceboard://hide")
                 Link("BetterTouchTool gesture setup", destination: gestureGuide)
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func gestureLink(_ title: LocalizedStringKey, url: String) -> some View {
+        LabeledContent {
+            Button {
+                NSPasteboard.general.clearContents()
+                copiedGestureURL = NSPasteboard.general.setString(url, forType: .string) ? url : nil
+            } label: {
+                Text(copiedGestureURL == url ? "Copied" : "Copy URL")
+            }
+        } label: {
+            Text(title)
+            Text(verbatim: url).monospaced().textSelection(.enabled)
+        }
     }
 }
 

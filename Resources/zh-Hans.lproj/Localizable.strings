@@ -66,7 +66,9 @@
 "Reset" = "重置";
 "To assign a shortcut to a Space, open the board, choose Edit Layout and select a card." = "要为某个空间设置快捷键，请打开面板，进入布局编辑模式并选择对应卡片。";
 "Allow gestures from BetterTouchTool" = "允许通过 BetterTouchTool 手势打开面板";
-"In BetterTouchTool, assign Open URL to your preferred gesture. Four Finger Swipe Up works well when Mission Control’s swipe is turned off." = "在 BetterTouchTool 中为所选手势分配 Open URL 操作。如需使用四指上滑，请先关闭调度中心的同一手势。";
+"Assign Open URL in BetterTouchTool to each gesture. If a gesture also triggers a macOS action, turn off that gesture in System Settings." = "在 BetterTouchTool 中为每个手势分配 Open URL 操作。如果同一手势也触发 macOS 操作，请在系统设置中关闭该手势。";
+"Four-finger swipe up" = "四指上滑";
+"Four-finger swipe down" = "四指下滑";
 "Copied" = "已复制";
 "Copy URL" = "复制链接";
 "BetterTouchTool gesture setup" = "BetterTouchTool 手势设置指南";

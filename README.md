@@ -77,15 +77,15 @@ Choose the app’s language in **System Settings → General → Language & Regi
 | Set a shortcut | In edit mode, click the card, then press the desired keys. Include Command, Option, or Control |
 | Remove a shortcut | In edit mode, select the card and choose **Remove shortcut** |
 
-### Open the board with a four-finger swipe
+### Open and close the board with four-finger swipes
 
-In **Settings → Trackpad**, enable **Allow gestures from BetterTouchTool** and copy the Spaceboard URL. In [BetterTouchTool](https://folivora.ai/), assign **Four Finger Swipe Up** to **Open URL**, with `spaceboard://show` as the URL. If Mission Control also opens, disable its four-finger-up gesture in **System Settings → Trackpad → More Gestures**. The regular horizontal macOS swipe can still be used.
+In **Settings → Trackpad**, enable **Allow gestures from BetterTouchTool**. In [BetterTouchTool](https://folivora.ai/), assign **Open URL** to **Four Finger Swipe Up** with `spaceboard://show` and to **Four Finger Swipe Down** with `spaceboard://hide`. If macOS also handles either gesture, disable that gesture in **System Settings → Trackpad → More Gestures**.
 
 ### Multiple displays
 
 The board holds one set of coordinates, independent of display. To show where each Space currently lives, enable **Show display names on cards** in **Settings → General**. The app makes a best-effort match when a single full-screen window for an app is recreated. Multiple recreated full-screen windows from the same app may need to be arranged again. For predictable native switching with two monitors, enable **Displays have separate Spaces** in macOS Mission Control settings.
 
-Keyboard shortcuts activate the target full-screen app or use macOS’s Control+arrow navigation. If a keyboard jump fails, Spaceboard shows the selected card. Clicking that card can fall back to Mission Control. Spaceboard uses read-only SkyLight calls to list Spaces and standard input or Accessibility to switch. A macOS update can change those interfaces.
+Per-Space shortcuts target the exact full-screen window and use macOS’s Control+arrow navigation as a fallback. Clicking a card can fall back to Mission Control. Spaceboard uses SkyLight to list Spaces and activate windows on them. A macOS update can change those interfaces.
 
 ## Settings and support
 

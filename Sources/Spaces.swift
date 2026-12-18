@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon
 import Darwin
 
 struct Space: Identifiable {
@@ -13,6 +14,7 @@ struct Space: Identifiable {
     let bundleID: String?
     let importKey: String?
     let current: Bool
+    var windowID: CGWindowID? = nil
     var previewSymbol: String? = nil
     var previewIcon: NSImage? = nil
 }
@@ -39,6 +41,8 @@ final class Spaces {
     private let activeSpace: (@convention(c) (Int32) -> UInt64)?
     private let copyWindowSpaces: (@convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?)?
     private let windowNumber: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError)?
+    private let activateWindow: (@convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, CGWindowID, UInt32) -> CGError)?
+    private let processSerial: (@convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus)?
 
     init() {
         let path = "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight"
@@ -53,8 +57,17 @@ final class Spaces {
         copyWindowSpaces = library.flatMap { dlsym($0, "SLSCopySpacesForWindows") }.map {
             unsafeBitCast($0, to: (@convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?).self)
         }
-        windowNumber = dlsym(dlopen(nil, RTLD_LAZY), "_AXUIElementGetWindow").map {
+        let processSymbols = dlopen(nil, RTLD_LAZY)
+        windowNumber = dlsym(processSymbols, "_AXUIElementGetWindow").map {
             unsafeBitCast($0, to: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError).self)
+        }
+        activateWindow = library.flatMap { dlsym($0, "_SLPSSetFrontProcessWithOptions") }.map {
+            unsafeBitCast($0, to: (@convention(c) (
+                UnsafeMutablePointer<ProcessSerialNumber>, CGWindowID, UInt32
+            ) -> CGError).self)
+        }
+        processSerial = dlsym(processSymbols, "GetProcessForPID").map {
+            unsafeBitCast($0, to: (@convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus).self)
         }
     }
 
@@ -117,6 +130,7 @@ final class Spaces {
                 let app = pid.flatMap { NSRunningApplication(processIdentifier: $0) }
                 let bundle = app?.bundleIdentifier
                 let uuid = (entry["uuid"] as? String).flatMap { UUID(uuidString: $0) }?.uuidString
+                let windowID = (firstTile?["TileWindowID"] as? NSNumber ?? entry["fs_wid"] as? NSNumber)?.uint32Value
 
                 let title: String
                 let importKey: String?
@@ -138,7 +152,7 @@ final class Spaces {
                 spaces.append(Space(id: uuid ?? "session:\(native)", nativeID: native,
                                     displayID: identifier, displayName: name, ordinal: ordinal,
                                     name: title, app: app, bundleID: bundle, importKey: importKey,
-                                    current: current == native))
+                                    current: current == native, windowID: windowID))
                 ordinal += 1
             }
         }
@@ -205,10 +219,18 @@ final class Spaces {
             ?? spaces.first { $0.current && $0.displayID == display }
     }
 
-    private func spaceIDs(of window: AXUIElement) -> Set<Int> {
+    private func id(of window: AXUIElement) -> CGWindowID? {
         var id: CGWindowID = 0
-        guard let windowNumber, windowNumber(window, &id) == .success, id != 0,
-              let connection, let copyWindowSpaces,
+        guard let windowNumber, windowNumber(window, &id) == .success, id != 0 else { return nil }
+        return id
+    }
+
+    private func spaceIDs(of window: AXUIElement) -> Set<Int> {
+        id(of: window).map { spaceIDs(of: $0) } ?? []
+    }
+
+    private func spaceIDs(of id: CGWindowID) -> Set<Int> {
+        guard let connection, let copyWindowSpaces,
               let numbers = copyWindowSpaces(connection(), 0x7, [NSNumber(value: id)] as CFArray)?
                 .takeRetainedValue() as? [NSNumber] else { return [] }
         return Set(numbers.map(\.intValue))
@@ -228,7 +250,16 @@ final class Spaces {
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.1)
         let windows = attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        if let id = space.windowID { return windows.first { self.id(of: $0) == id } }
         return windows.first { spaceIDs(of: $0).contains(space.nativeID) }
+    }
+
+    private func activateExactWindow(_ id: CGWindowID, in app: NSRunningApplication) -> Bool {
+        guard let activateWindow, let processSerial else { return false }
+        var process = ProcessSerialNumber()
+        guard processSerial(app.processIdentifier, &process) == noErr else { return false }
+        // Flag 0x200 identifies an activation requested by the user.
+        return activateWindow(&process, id, 0x200) == .success
     }
 
     private func raise(_ window: AXUIElement, in app: NSRunningApplication) -> Bool {
@@ -294,8 +325,18 @@ final class Spaces {
             return nil
         }
 
-        // An app with one full-screen Space can take the user there directly.
-        if let app = target.app,
+        let exactID = target.windowID ?? targetWindow.flatMap { self.id(of: $0) }
+        var requestedExact = false
+        if let app = target.app, let exactID, exactID != 0 {
+            requestedExact = activateExactWindow(exactID, in: app)
+            if requestedExact, await waitUntilVisible(target.id, attempts: 8) {
+                if let exact = window(for: target, in: app) { _ = await focusWindow(exact, in: app) }
+                return nil
+            }
+        }
+
+        // App-wide activation is useful when there is no window-specific support.
+        if !requestedExact, let app = target.app,
            initial.filter({ $0.app?.processIdentifier == app.processIdentifier }).count == 1,
            app.activate(), await waitUntilVisible(id, attempts: 13) {
             return nil
@@ -315,6 +356,13 @@ final class Spaces {
     }
 
     private func moveWithKeyboard(to target: Space) async -> Bool {
+        // Wait for the shortcut's modifiers before sending a different native shortcut.
+        let modifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
+        for _ in 0..<24 {
+            if CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        guard CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty else { return false }
         var live = snapshot()
         guard let start = live.first(where: { $0.displayID == target.displayID && $0.current }),
               let destination = live.first(where: { $0.id == target.id && $0.displayID == target.displayID })
@@ -343,7 +391,7 @@ final class Spaces {
                 $0.displayID == target.displayID && $0.ordinal == current.ordinal + step
             }) else { return false }
 
-            await postArrow(right: step > 0)
+            guard await postSpaceShortcut(right: step > 0) else { return false }
             guard await waitUntilVisible(next.id, attempts: 13) else { return false }
             if next.id == target.id { return true }
 
@@ -359,17 +407,25 @@ final class Spaces {
         return spaces.first { $0.id == id }?.displayID
     }
 
-    private func postArrow(right: Bool) async {
+    private func postSpaceShortcut(right: Bool) async -> Bool {
+        let shortcuts = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys")
+        let binding = shortcuts?[right ? "81" : "79"] as? [String: Any]
+        guard binding?["enabled"] as? Bool != false else { return false }
+        let value = binding?["value"] as? [String: Any]
+        let keys = value?["parameters"] as? [NSNumber] ?? []
+        let key = keys.count == 3 ? keys[1].uint16Value : (right ? 124 : 123)
+        var flags = keys.count == 3 ? CGEventFlags(rawValue: keys[2].uint64Value) : [.maskControl, .maskSecondaryFn]
+        if key == 123 || key == 124 { flags.insert(.maskNumericPad) }
         let source = CGEventSource(stateID: .hidSystemState)
-        let arrow: CGKeyCode = right ? 124 : 123
         for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: source, virtualKey: arrow, keyDown: down)
-            else { return }
-            event.flags = [.maskControl, .maskNumericPad]
+            guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down)
+            else { return false }
+            event.flags = flags
             event.setIntegerValueField(.eventSourceUserData, value: Self.navigationEventTag)
             event.post(tap: .cghidEventTap)
             if down { try? await Task.sleep(for: .milliseconds(30)) }
         }
+        return true
     }
 
     private func waitUntilVisible(_ id: String, attempts: Int) async -> Bool {
@@ -377,7 +433,7 @@ final class Spaces {
             if snapshot().contains(where: { $0.id == id && $0.current }) { return true }
             try? await Task.sleep(for: .milliseconds(65))
         }
-        return false
+        return snapshot().contains { $0.id == id && $0.current }
     }
 
     private func selectInMissionControl(_ id: String) async -> Bool {
