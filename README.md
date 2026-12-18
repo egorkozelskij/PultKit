@@ -32,6 +32,14 @@ Spaceboard arranges *cards*. It leaves the order of native Spaces in Mission Con
 
 The source builds with Swift 6 and the macOS SDK included with Xcode 16 or newer. The deployment target is macOS 15. The initial workflow was exercised on Apple silicon with macOS 27.2 and two displays. macOS versions expose Spaces differently, especially through Mission Control. Check the behavior on your version before replacing an existing switcher.
 
+### Install from a disk image
+
+1. Download `Spaceboard-<version>-macos-universal.dmg` if it is listed in [GitHub Releases](https://github.com/egorkozelskij/egorkozelskij-mac-spaceboard/releases). The disk image works on Apple silicon and Intel Macs running macOS 15 or later.
+2. Open the DMG and drag Spaceboard onto the Applications shortcut. If you are updating, quit Spaceboard before replacing the installed copy.
+3. Eject the disk image and open Spaceboard from Applications.
+
+For releases that provide source archives, use the local build steps below.
+
 ### Build locally
 
 ```sh
@@ -94,15 +102,17 @@ Your layout is stored in `~/Library/Application Support/Spaceboard/board.json`. 
 
 ## Release packaging
 
-Run `./package.sh --local` for a local verification ZIP. To prepare a public binary with Apple’s normal Gatekeeper experience, configure a **Developer ID Application** certificate and a **notarytool** Keychain profile, then run:
+Run `./package.sh --dmg --local` to build a universal, ad hoc signed DMG for local verification. The file name ends in `-universal-local.dmg`. Run `./package.sh --local` for a local ZIP.
+
+For public distribution, install a **Developer ID Application** certificate and its private key in Keychain. Create a notarization profile once by running `xcrun notarytool store-credentials spaceboard-notary` and following the prompts. [Apple distribution and notarization instructions](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
 ```sh
 SPACEBOARD_SIGNING_IDENTITY="Developer ID Application: Example (TEAMID)" \
 SPACEBOARD_NOTARY_PROFILE="spaceboard-notary" \
-./package.sh
+./package.sh --dmg
 ```
 
-The release script builds a universal app, notarizes it, staples the ticket and creates a ZIP plus its SHA-256 checksum under `dist/`. Set `SPACEBOARD_SUPPORT_URL` to the project’s public Lava.top donation URL when ready. Build credentials belong in the local Keychain or the release environment.
+The script builds for Apple silicon and Intel, signs the app and disk image, then attaches and validates Apple's notarization ticket. After it succeeds, upload `Spaceboard-<version>-macos-universal.dmg` and its `.sha256` file from `dist/` to the matching GitHub Release. Omit `--dmg` to publish a ZIP instead. Keep signing credentials in Keychain or the release environment. Set `SPACEBOARD_SUPPORT_URL` to override the public Lava.top donation link.
 
 The README preview can be regenerated with:
 

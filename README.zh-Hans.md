@@ -31,6 +31,14 @@ Spaceboard 将 macOS 桌面和全屏窗口放在同一张二维网格里。所�
 
 从源码构建需要 Swift 6 和 Xcode 16 或更新版本附带的 macOS SDK。最低部署目标为 macOS 15。初版的主要操作已在连接两台显示器的 Apple 芯片 Mac 上验证，系统版本为 macOS 27.2。不同 macOS 版本的调度中心行为会有差异，建议先验证再替换现有切换工具。
 
+### 从磁盘映像安装
+
+1. 如果 [GitHub Releases](https://github.com/egorkozelskij/egorkozelskij-mac-spaceboard/releases) 提供 `Spaceboard-<版本>-macos-universal.dmg`，请下载该文件。一个映像适用于运行 macOS 15 或更新版本的 Apple 芯片和 Intel Mac。
+2. 打开 DMG，将 Spaceboard 拖到「应用程序」快捷方式上。如果是更新，请先退出正在运行的旧版本。
+3. 推出磁盘映像，再从「应用程序」打开 Spaceboard。
+
+只有源码归档的版本请按下文在本机编译。
+
 ### 从源码构建
 
 ```sh
@@ -91,15 +99,17 @@ open /Applications/Spaceboard.app
 
 ## 发布包
 
-运行 `./package.sh --local` 可生成供本机验证的 ZIP。要生成可通过常规 Gatekeeper 检查的公开发行包，请先配置 **Developer ID Application** 证书和 **notarytool** 钥匙串描述文件：
+运行 `./package.sh --dmg --local` 可生成采用临时签名的通用 DMG，供本机验证。文件名以 `-universal-local.dmg` 结尾。运行 `./package.sh --local` 可生成供本机验证的 ZIP。
+
+公开发布前，请将 **Developer ID Application** 证书及其私钥安装到钥匙串。首次运行 `xcrun notarytool store-credentials spaceboard-notary`，按提示保存公证凭据。[Apple 的签名与公证说明](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
 ```sh
 SPACEBOARD_SIGNING_IDENTITY="Developer ID Application: Example (TEAMID)" \
 SPACEBOARD_NOTARY_PROFILE="spaceboard-notary" \
-./package.sh
+./package.sh --dmg
 ```
 
-脚本会构建通用版本，提交 Apple 公证，将公证票据附加到应用，并把 ZIP 和 SHA-256 校验值保存到 `dist/`。需要覆盖捐助地址时，可以通过 `SPACEBOARD_SUPPORT_URL` 传入 Lava.top 的公开捐助链接。签名凭据请保存在本机钥匙串或发布环境中。
+脚本会构建适用于 Apple 芯片和 Intel 的通用版本，对应用和磁盘映像进行签名，然后附加并验证 Apple 的公证票据。完成后，将 `dist/` 中的 `Spaceboard-<版本>-macos-universal.dmg` 和对应的 `.sha256` 文件上传到相应的 GitHub Release。如果要发布 ZIP，省略 `--dmg` 即可。请将签名凭据保存在本机钥匙串或发布环境中。如需更换 Lava.top 的公开捐助链接，请设置 `SPACEBOARD_SUPPORT_URL`。
 
 可以用以下命令重新生成文档配图：
 

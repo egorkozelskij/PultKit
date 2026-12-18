@@ -32,6 +32,14 @@ Spaceboard собирает рабочие столы и полноэкранн�
 
 Для локальной сборки нужен Swift 6 и SDK macOS из Xcode 16 или новее. Минимальная версия цели сборки — macOS 15. Основные сценарии первой версии проверялись на Mac с Apple silicon, macOS 27.2 и двумя мониторами. Системные интерфейсы Spaces меняются между версиями macOS, прежде всего в Mission Control. Перед заменой привычного переключателя проверьте работу на своей версии системы.
 
+### Установить из DMG
+
+1. Скачайте `Spaceboard-<версия>-macos-universal.dmg`, если он есть в [GitHub Releases](https://github.com/egorkozelskij/egorkozelskij-mac-spaceboard/releases). Один образ подходит для Mac с Apple silicon и Intel на macOS 15 или новее.
+2. Откройте DMG и перетащите Spaceboard на значок «Программы». При обновлении сначала завершите запущенную копию.
+3. Извлеките образ и откройте Spaceboard из «Программ».
+
+Если в релизе доступны исходники, воспользуйтесь инструкцией по сборке ниже.
+
 ### Собрать из исходников
 
 ```sh
@@ -94,15 +102,17 @@ open /Applications/Spaceboard.app
 
 ## Пакет для выпуска
 
-`./package.sh --local` создаёт ZIP для локальной проверки. Для публичной сборки с обычной проверкой Gatekeeper настройте сертификат **Developer ID Application** и профиль **notarytool** в Связке ключей:
+Команда `./package.sh --dmg --local` создаёт универсальный DMG с локальной подписью для проверки на своём Mac. Имя файла заканчивается на `-universal-local.dmg`. Команда `./package.sh --local` собирает локальный ZIP.
+
+Для публичного выпуска установите в «Связку ключей» сертификат **Developer ID Application** и его закрытый ключ. Один раз выполните `xcrun notarytool store-credentials spaceboard-notary` и следуйте подсказкам, чтобы сохранить профиль нотарификации. [Инструкция Apple по подписи и нотарификации](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 
 ```sh
 SPACEBOARD_SIGNING_IDENTITY="Developer ID Application: Example (TEAMID)" \
 SPACEBOARD_NOTARY_PROFILE="spaceboard-notary" \
-./package.sh
+./package.sh --dmg
 ```
 
-Скрипт собирает универсальный бинарник, отправляет приложение на нотарификацию, прикрепляет подтверждение Apple и создаёт ZIP и контрольную сумму SHA-256 в `dist/`. Если страница донатов уже готова, передайте публичную ссылку для донатов Lava.top через `SPACEBOARD_SUPPORT_URL`. Учётные данные хранятся в Связке ключей или в среде выпуска.
+Скрипт собирает приложение для Apple silicon и Intel, подписывает приложение и образ, затем прикрепляет и проверяет билет нотарификации Apple. После успешной сборки загрузите `Spaceboard-<версия>-macos-universal.dmg` и файл `.sha256` из `dist/` в релиз этой версии на GitHub. Для выпуска ZIP опустите `--dmg`. Храните учётные данные в «Связке ключей» или в среде выпуска. Переменная `SPACEBOARD_SUPPORT_URL` позволяет заменить публичную ссылку на донаты Lava.top.
 
 Обновить демонстрационную иллюстрацию README можно командой:
 
