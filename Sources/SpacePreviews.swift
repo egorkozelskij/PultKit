@@ -19,6 +19,11 @@ final class SpacePreviews: ObservableObject {
     private var request: UInt64 = 0
     private var visibleDesktops: Set<String> = []
 
+    init(demoImages: [String: NSImage] = [:]) {
+        frames = demoImages.mapValues { Frame(image: $0, windowID: nil, capturedAt: 0) }
+        authorized = !demoImages.isEmpty
+    }
+
     func image(for id: String) -> NSImage? { frames[id]?.image }
 
     func updatePermission() {

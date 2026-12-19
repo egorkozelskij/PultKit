@@ -16,7 +16,7 @@ enum ProjectLinks {
 }
 
 struct SettingsView: View {
-    private enum Page: CaseIterable {
+    enum Page: CaseIterable {
         case general, shortcuts, trackpad, support
 
         var title: LocalizedStringKey {
@@ -40,7 +40,7 @@ struct SettingsView: View {
 
     @ObservedObject var board: Board
     @ObservedObject var previews: SpacePreviews
-    @State private var selectedPage: Page? = .general
+    @State var selectedPage: Page? = .general
     let setKeyboard: (Bool) -> Void
     let setLogin: (Bool) -> Void
     let requestControlAccess: () -> Void
@@ -176,8 +176,6 @@ struct SettingsView: View {
 }
 
 struct SupportView: View {
-    var renderingPreview = false
-
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 7) {
@@ -192,7 +190,7 @@ struct SupportView: View {
             HStack(alignment: .top, spacing: 13) {
                 Image(systemName: "star").font(.title3).frame(width: 23)
                 VStack(alignment: .leading, spacing: 5) {
-                    action("Star on GitHub", destination: ProjectLinks.repository)
+                    Link("Star on GitHub", destination: ProjectLinks.repository)
                     Text("Help more people discover the project.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -202,7 +200,7 @@ struct SupportView: View {
                 Image(systemName: "heart.circle").font(.title3).frame(width: 23)
                 VStack(alignment: .leading, spacing: 5) {
                     if let url = ProjectLinks.donations {
-                        action("Donate on Lava.top", destination: url)
+                        Link("Donate on Lava.top", destination: url)
                         Text("Make a voluntary contribution to development.")
                             .font(.callout).foregroundStyle(.secondary)
                     } else {
@@ -216,14 +214,5 @@ struct SupportView: View {
         }
         .padding(26)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-    // ImageRenderer cannot render AppKit-backed link controls offscreen.
-    @ViewBuilder
-    private func action(_ title: LocalizedStringKey, destination: URL) -> some View {
-        if renderingPreview {
-            Text(title).foregroundStyle(Color.accentColor)
-        } else {
-            Link(destination: destination) { Text(title) }
-        }
     }
 }

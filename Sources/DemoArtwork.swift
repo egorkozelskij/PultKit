@@ -3,50 +3,135 @@ import SwiftUI
 
 @MainActor
 enum DemoArtwork {
-    static func render(to file: URL, support: Bool) throws {
-        let renderer = ImageRenderer(content: support ? AnyView(supportArtwork) : AnyView(boardArtwork))
-        renderer.scale = 2
-        guard let image = renderer.cgImage,
-              let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-        else { throw CocoaError(.fileWriteUnknown) }
+    static func render(to file: URL, arguments: [String]) throws {
+        let board = Board(demo: true)
+        let previews = SpacePreviews(demoImages: thumbnailImages(for: board.spaces))
+        let window: NSWindow
+        if arguments.contains("--settings") || arguments.contains("--support") {
+            window = settingsWindow(board: board, previews: previews, support: arguments.contains("--support"))
+        } else {
+            board.editing = arguments.contains("--editing")
+            if arguments.contains("--compact") {
+                board.gridZoom = .small
+                board.thumbnailsEnabled = false
+                board.toggleOpenCards()
+            } else if arguments.contains("--large") {
+                board.gridZoom = .largest
+                board.toggleOpenCards()
+            }
+            board.showsDisplayNames = !board.editing && board.gridZoom != .small
+            window = boardWindow(board: board, previews: previews)
+        }
+        guard let view = window.contentView?.superview else { throw CocoaError(.fileWriteUnknown) }
+        view.layoutSubtreeIfNeeded()
+        guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        view.cacheDisplay(in: view.bounds, to: image)
+        guard let data = image.representation(using: .png, properties: [:]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
         try data.write(to: file, options: .atomic)
     }
 
-    private static var supportArtwork: some View {
-        SupportView(renderingPreview: true)
-            .frame(width: 535, height: 282)
-            .background(.black.opacity(0.65))
-            .clipShape(RoundedRectangle(cornerRadius: 19))
-            .overlay {
-                RoundedRectangle(cornerRadius: 19)
-                    .strokeBorder(.white.opacity(0.20))
-            }
-            .padding(.horizontal, 40)
-            .padding(.vertical, 30)
-            .environment(\.colorScheme, .dark)
-            .background { backdrop }
+    private static func settingsWindow(board: Board, previews: SpacePreviews, support: Bool) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 430),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "Spaceboard Settings"
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = NSHostingView(rootView: SettingsView(
+            board: board, previews: previews, selectedPage: support ? .support : .shortcuts,
+            setKeyboard: { _ in }, setLogin: { _ in }, requestControlAccess: {}, requestKeyboardAccess: {},
+            updateGestures: {}, updateThumbnails: {}
+        ).environment(\.locale, Locale(identifier: "en")))
+        return window
     }
 
-    private static var boardArtwork: some View {
-        BoardView(board: Board(demo: true), choose: { _ in },
-                  close: {}, enableKeyboard: {}, renderingPreview: true)
-            .frame(width: 960, height: 402)
-            .background {
-                LinearGradient(colors: [
-                    Color(red: 0.19, green: 0.22, blue: 0.26),
-                    Color(red: 0.10, green: 0.12, blue: 0.15)
-                ], startPoint: .topLeading, endPoint: .bottomTrailing)
+    private static func boardWindow(board: Board, previews: SpacePreviews) -> NSWindow {
+        let height: CGFloat = board.gridZoom == .small ? 300 : 660
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1032, height: height + 64),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = NSHostingView(rootView:
+            BoardView(board: board, previews: previews, choose: { _ in }, close: {}, enableKeyboard: {})
+                .frame(width: 960, height: height)
+                .background {
+                    LinearGradient(colors: [Color(red: 0.19, green: 0.21, blue: 0.25),
+                                            Color(red: 0.10, green: 0.11, blue: 0.15)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 19))
+                .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(.white.opacity(0.20)) }
+                .shadow(color: .black.opacity(0.52), radius: 25, y: 10)
+                .padding(.horizontal, 36)
+                .padding(.vertical, 32)
+                .background { backdrop }
+                .environment(\.locale, Locale(identifier: "en"))
+        )
+        return window
+    }
+
+    private static func thumbnailImages(for spaces: [Space]) -> [String: NSImage] {
+        let palette: [Color] = [.blue, .cyan, .yellow, .indigo, .purple, .mint, .green, .pink, .orange]
+        return Dictionary(uniqueKeysWithValues: spaces.enumerated().compactMap { index, space in
+            let renderer = ImageRenderer(content: thumbnail(index, accent: palette[index % palette.count]))
+            guard let image = renderer.cgImage else { return nil }
+            return (space.id, NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)))
+        })
+    }
+
+    private static func thumbnail(_ index: Int, accent: Color) -> some View {
+        // Sample workspaces are drawn from fixed shapes. No windows or desktop pixels are captured.
+        Canvas { context, _ in
+            func fill(_ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat,
+                      _ color: Color, radius: CGFloat = 3) {
+                let rect = CGRect(x: x, y: y, width: width, height: height)
+                context.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(color))
             }
-            .clipShape(RoundedRectangle(cornerRadius: 19))
-            .overlay {
-                RoundedRectangle(cornerRadius: 19)
-                    .strokeBorder(.white.opacity(0.20))
+            fill(0, 0, 256, 160, Color(red: 0.12, green: 0.15, blue: 0.21), radius: 0)
+            if index == 0 || index == 4 {
+                for band in 0..<6 {
+                    let offset = CGFloat(band * 23)
+                    fill(-55 + offset, 90 - offset / 3, 206, 116, accent.opacity(0.08 + Double(band) * 0.04), radius: 40)
+                }
+                for item in 0..<4 {
+                    let y = CGFloat(11 + item * 27)
+                    fill(224, y, 16, 11, accent.opacity(0.85))
+                    fill(220, y + 15, 24, 2, .white.opacity(0.4))
+                }
+                fill(63, 139, 130, 15, .white.opacity(0.13), radius: 8)
+                for item in 0..<10 { fill(CGFloat(70 + item * 12), 142, 8, 8, paletteColor(item, accent)) }
+                return
             }
-            .shadow(color: .black.opacity(0.52), radius: 25, y: 10)
-            .padding(.horizontal, 46)
-            .padding(.vertical, 42)
-            .background { backdrop }
-            .environment(\.locale, Locale(identifier: "en"))
+            fill(8, 9, 240, 142, Color(red: 0.19, green: 0.22, blue: 0.28), radius: 6)
+            fill(8, 9, 240, 20, .white.opacity(0.08), radius: 6)
+            for dot in 0..<3 { fill(CGFloat(15 + dot * 7), 16, 4, 4, [.red, .yellow, .green][dot], radius: 2) }
+            fill(75, 15, 112, 6, .white.opacity(0.14))
+            switch index {
+            case 1, 7, 8:
+                for column in 0..<3 {
+                    let x = CGFloat(17 + column * 76)
+                    fill(x, 41, 69, 51, paletteColor(index + column, accent), radius: 5)
+                    fill(x, 98, 54, 4, .white.opacity(0.39))
+                    fill(x, 107, 40, 3, .white.opacity(0.18))
+                    fill(x, 123, 65, 16, .white.opacity(0.07))
+                }
+            default:
+                fill(14, 34, 58, 110, .black.opacity(0.19), radius: 5)
+                for row in 0..<7 {
+                    let y = CGFloat(42 + row * 13)
+                    fill(21, y, CGFloat(20 + (row * 11) % 25), 3, .white.opacity(0.22))
+                    fill(CGFloat(82 + (row % 3) * 9), y,
+                         CGFloat(42 + (index * 17 + row * 29) % 83), 4, paletteColor(row, accent))
+                }
+            }
+        }
+        .frame(width: 256, height: 160)
+    }
+
+    private static func paletteColor(_ index: Int, _ accent: Color) -> Color {
+        [accent.opacity(0.73), .white.opacity(0.26), accent.opacity(0.36), .white.opacity(0.16)][index % 4]
     }
 
     private static var backdrop: some View {

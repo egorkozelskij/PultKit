@@ -156,7 +156,15 @@ final class Board: ObservableObject {
             authorized = true
             keyboardAvailable = true
             keyboardEnabled = true
+            controlTabEnabled = true
+            spaceShortcutsEnabled = true
             showsDisplayNames = false
+            thumbnailsEnabled = true
+            trackpadAvailable = true
+            boardShortcutEnabled = true
+            boardShortcut = .defaultBoard
+            gestureEnabled = true
+            loginStatus = .enabled
             addDemoSpaces()
             return
         }
@@ -170,18 +178,17 @@ final class Board: ObservableObject {
 
     private func addDemoSpaces() {
         // Resolve icons for a fixed demo catalog without reading the user's open Spaces.
-        let items: [(name: String, bundle: String?, fallback: String, row: Int, column: Int, external: Bool)] = [
-            ("Desktop 1", nil, "macwindow", 0, 0, false),
-            ("Safari", "com.apple.Safari", "safari", 0, 1, false),
-            ("Notes", "com.apple.Notes", "note.text", 0, 2, false),
-            ("Mail", "com.apple.mail", "envelope", 0, 3, true),
-            ("Photos", "com.apple.Photos", "photo.on.rectangle", 0, 4, true),
-            ("Maps", "com.apple.Maps", "map", 0, 5, true),
-            ("Terminal", "com.apple.Terminal", "terminal", 1, 0, false),
-            ("TextEdit", "com.apple.TextEdit", "doc.text", 1, 1, false),
-            ("Preview", "com.apple.Preview", "photo", 1, 3, true),
-            ("Calendar", "com.apple.iCal", "calendar", 1, 4, true),
-            ("Desktop 2", nil, "macwindow", 2, 0, true)
+        let items: [(name: String, bundle: String?, symbol: String, cell: Cell?, external: Bool, open: Bool)] = [
+            ("Desktop 1", nil, "macwindow", Cell(row: 0, column: 0), false, true),
+            ("Safari", "com.apple.Safari", "safari", Cell(row: 0, column: 1), false, true),
+            ("Notes", "com.apple.Notes", "note.text", Cell(row: 0, column: 2), false, true),
+            ("Mail", "com.apple.mail", "envelope", Cell(row: 0, column: 3), true, true),
+            ("Desktop 2", nil, "macwindow", Cell(row: 1, column: 0), true, true),
+            ("Terminal", "com.apple.Terminal", "terminal", Cell(row: 1, column: 1), false, true),
+            ("Calendar", "com.apple.iCal", "calendar", Cell(row: 1, column: 3), true, false),
+            ("Maps", "com.apple.Maps", "map", nil, true, true),
+            ("Photos", "com.apple.Photos", "photo.on.rectangle", nil, true, true),
+            ("Safari", "com.apple.Safari", "safari", nil, true, true)
         ]
         for (index, item) in items.enumerated() {
             let id = "demo-\(index)"
@@ -191,15 +198,16 @@ final class Board: ObservableObject {
                 .map { NSWorkspace.shared.icon(forFile: $0.path) }
             let space = Space(id: id, nativeID: index, displayID: display,
                               displayName: display, ordinal: index, name: item.name, app: nil,
-                              bundleID: nil, current: index == 1 || index == 3,
-                              previewSymbol: item.fallback, previewIcon: icon)
-            spaces.append(space)
-            var tile = placement(for: space, at: Cell(row: item.row, column: item.column))
+                              bundleID: item.bundle, current: index == 1 || index == 3,
+                              previewSymbol: item.symbol, previewIcon: icon)
+            if item.open { spaces.append(space) }
+            guard let cell = item.cell else { continue }
+            var tile = placement(for: space, at: cell)
             if index == 1 || index == 3 {
                 tile.shortcut = Shortcut(code: 0, flags: 0, label: index == 1 ? "⌘1" : "⌘2")
             }
             placements.append(tile)
-            pinnedTargets[tile.spaceID] = space
+            if item.open { pinnedTargets[tile.spaceID] = space }
         }
         selected = placements[1].selectionID
     }
@@ -316,7 +324,7 @@ final class Board: ObservableObject {
         Int((CGFloat(editing ? 7 : 6) / gridZoom.scale).rounded())
     }
 
-    var cardHeight: CGFloat { max(38, CGFloat(thumbnailsEnabled ? 112 : 82) * gridZoom.scale) }
+    var cardHeight: CGFloat { max(showsDisplayNames ? 47 : 40, CGFloat(thumbnailsEnabled ? 112 : 103) * gridZoom.scale) }
     var gridSpacing: CGFloat { max(4, 10 * gridZoom.scale) }
     var stripCardWidth: CGFloat { max(65, 156 * gridZoom.scale) }
 
@@ -328,11 +336,6 @@ final class Board: ObservableObject {
     func stepZoom(by offset: Int) {
         let next = gridZoom.stepped(by: offset)
         if next != gridZoom { gridZoom = next }
-    }
-
-    func magnifyGrid(by magnification: CGFloat) {
-        if magnification >= 1.12 { stepZoom(by: 1) }
-        else if magnification <= 0.88 { stepZoom(by: -1) }
     }
 
     func toggleOpenCards() {

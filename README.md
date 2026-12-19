@@ -12,9 +12,9 @@
 
 Spaceboard puts macOS desktops and full-screen windows on one two-dimensional board. The layout is shared across displays, so a Space keeps its place on the board when it moves to another monitor. Open the board with a four-finger swipe, the keyboard, or the menu bar.
 
-![Spaceboard grid with example workspaces across a built-in and an external display](docs/images/board.png)
+![Spaceboard grid with example workspaces across a built-in and an external display](docs/images/board.webp)
 
-*The example layout uses macOS app icons and fictional display names.*
+*Spaceboard at 100% with thumbnails and display names enabled. These examples use the actual app UI with demo workspaces and drawn thumbnails.*
 
 ## What it does
 
@@ -73,16 +73,33 @@ Choose the app’s language in **System Settings → General → Language & Regi
 | Move the selection | Use arrows, Tab, or Shift+Tab |
 | Switch | Click a card or press Return |
 | Dismiss | Press Esc or click outside the palette |
-| Rearrange or assign a shortcut | Choose the sliders button, then drag a card or click it. **Move** lets you select the destination directly |
-| Pin an app or desktop | Drag a card from the strip beneath the grid to an empty cell. In the layout editor you can also click a card, then choose a cell |
-| Adjust grid zoom | Use − and + at the bottom, or pinch with two fingers over the grid. Click the percentage to reset to 100% |
-| Collapse the strip | Click **Open apps and desktops**. Spaceboard remembers whether the strip is expanded |
+| Move a pinned card | Drag it to another cell. In Edit Layout, you can also select **Move** and choose the destination |
 | Set a shortcut | In edit mode, click the card, then press the desired keys. Include Command, Option, or Control |
 | Remove a shortcut | In edit mode, select the card and choose **Remove shortcut** |
 
+### Pin and arrange your workspaces
+
+1. On a fresh install, the grid starts empty. Drag an app or desktop from **Open apps and desktops** into any empty cell. The strip scrolls horizontally. Click its heading to collapse it to one line. Spaceboard remembers that choice.
+2. Drag a pinned card to rearrange it at any time. To assign a shortcut, click the sliders icon, select a pinned card, then press a combination with Command, Option, or Control. Click **Done** when finished.
+3. Shortcuts appear at the top right of a card. The number under an app icon counts its open windows. Right-click the card and choose **Windows** to pick one. A dimmed icon and red dot mark a pinned app without an open window. Its cell and shortcut are kept.
+
+![Edit Layout at 100%, with visible empty cells, the Done button, and the horizontal strip of open apps and desktops](docs/images/board-edit.webp)
+
+### Change the grid zoom
+
+Click **−** or **+** at the bottom right, or pinch with two fingers over the grid. The six steps are **35%, 50%, 70%, 100%, 125%, and 150%**. The smaller steps fit more columns on screen. Larger steps give thumbnails more room. Click the percentage to return to **100%**.
+
+**50% · Compact cards with thumbnails off**
+
+![Spaceboard at 50% with icons, more columns, and the open-app strip collapsed](docs/images/board-compact.webp)
+
+**150% · Large thumbnails with the open-app strip collapsed**
+
+![Spaceboard at 150% with large thumbnails, a prominent shortcut badge, and the app window count below its icon](docs/images/board-large.webp)
+
 ### Open and close the board with four-finger swipes
 
-In **Settings → Trackpad**, enable **Use four-finger trackpad swipes**. Swipe up to open the board and down to close it. Spaceboard reads trackpad input directly. If macOS also handles either gesture, turn off that system gesture in **System Settings → Trackpad → More Gestures**.
+In **Settings → Trackpad**, enable **Use four-finger trackpad swipes**. Swipe up to open the board and down to close it. With Control your Mac allowed, Spaceboard filters scroll events for the four-finger gesture. Two-finger scrolling and mouse-wheel scrolling still work. If macOS also handles either gesture, turn off that system gesture in **System Settings → Trackpad → More Gestures**.
 
 ### Space thumbnails
 
@@ -94,21 +111,19 @@ The board holds one set of coordinates, independent of display. To show where ea
 
 To move a Space, drag its card out of the board onto the destination display or right-click it and choose **Move to display**. Spaceboard briefly uses Mission Control to complete the transfer. Each display must keep at least one regular desktop.
 
-The grid belongs to you and starts empty. Open apps and desktops appear separately. Each app has one entry, with individual windows in its **Windows** menu. Pinned apps keep their cells and shortcuts when they close or restart. A muted icon and red dot mark a pin without an open window.
-
 An app shortcut prefers its remembered window and can reconnect to another window of the same app after a restart. Keyboard shortcuts switch without opening Mission Control. On macOS 27, Spaceboard can use native horizontal swipes on the display under the pointer. The system’s Control+arrow shortcut can also move to an adjacent Space. If a keyboard switch fails, click the card to allow Mission Control to select the target. Spaceboard verifies the visible Space and focused window. A macOS update can change the system interfaces used for switching.
 
 ## Settings and support
 
 Open **Settings** from the grid icon in the menu bar, the gear in the palette, or the Spaceboard app in Applications. Choose a section in the left sidebar. **General** has permissions, login launch, display labels, and thumbnails. In **Shortcuts**, record a global shortcut for opening the board and toggle ⌘Tab and per-Space shortcuts independently. **Trackpad** controls four-finger swipes. **Support** links to GitHub and to the creator’s Lava.top page for optional tips.
 
+![Settings with the sidebar and the controls for Command+Tab, Control+Tab, and the board shortcut](docs/images/settings.png)
+
 <!-- support-links:start -->
 [★ Star Spaceboard on GitHub](https://github.com/egorkozelskij/egorkozelskij-mac-spaceboard) · [♡ Send a tip on Lava.top](https://app.lava.top/egorkozelskij)
 <!-- support-links:end -->
 
 ![Spaceboard Support tab](docs/images/support.png)
-
-*The palette preview uses fictional workspaces and macOS app icons. The Support preview shows the locally built Settings tab.*
 
 Your layout is stored in `~/Library/Application Support/Spaceboard/board.json`. When upgrading from an earlier Spaceboard layout, Spaceboard backs up the old layout, preserves assigned shortcuts, and consolidates extra automatically added windows into one app entry.
 
@@ -126,11 +141,27 @@ SPACEBOARD_NOTARY_PROFILE="spaceboard-notary" \
 
 The script builds for Apple silicon and Intel, signs the app and disk image, then attaches and validates Apple's notarization ticket. After it succeeds, upload `Spaceboard-<version>-macos-universal.dmg` and its `.sha256` file from `dist/` to the matching GitHub Release. Omit `--dmg` to publish a ZIP instead. Keep signing credentials in Keychain or the release environment. Set `SPACEBOARD_SUPPORT_URL` to override the public Lava.top donation link.
 
-The README preview can be regenerated with:
+## Regenerate the demo images
+
+Build Spaceboard, then run the bundled demo renderer from the repository root. The four board images are encoded with `cwebp` from the WebP tools. The settings images use PNG.
 
 ```sh
-build/Spaceboard.app/Contents/MacOS/Spaceboard --render-demo docs/images/board.png
-build/Spaceboard.app/Contents/MacOS/Spaceboard --render-demo docs/images/support.png --support -AppleLanguages '(en)'
+./build.sh
+renderer=build/Spaceboard.app/Contents/MacOS/Spaceboard
+
+for view in board board-edit board-compact board-large; do
+  case "$view" in
+    board) set -- ;;
+    board-edit) set -- --editing ;;
+    board-compact) set -- --compact ;;
+    board-large) set -- --large ;;
+  esac
+  "$renderer" --render-demo "build/$view.png" "$@" -AppleLanguages '(en)'
+  cwebp -q 94 -sharp_yuv "build/$view.png" -o "docs/images/$view.webp"
+done
+
+"$renderer" --render-demo docs/images/settings.png --settings -AppleLanguages '(en)'
+"$renderer" --render-demo docs/images/support.png --support -AppleLanguages '(en)'
 ```
 
 ## License

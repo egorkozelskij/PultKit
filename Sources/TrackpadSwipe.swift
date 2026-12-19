@@ -18,19 +18,23 @@ struct FourFingerSwipe {
     private var start: [Int32: SwipeContact] = [:]
     private var timestamp: Double = 0
     private var finished = false
+    private(set) var verticalDirection: SwipeDirection?
 
     mutating func update(_ contacts: [SwipeContact], at time: Double) -> SwipeDirection? {
         guard contacts.count == 4 else {
+            verticalDirection = nil
             if contacts.count < 3 { self = FourFingerSwipe() }
             return nil
         }
         guard !finished else { return nil }
         if start.isEmpty || !contacts.allSatisfy({ start[$0.id] != nil }) {
+            verticalDirection = nil
             start = Dictionary(contacts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             timestamp = time
             return nil
         }
         if time - timestamp > 0.65 {
+            verticalDirection = nil
             finished = true
             return nil
         }
@@ -50,13 +54,19 @@ struct FourFingerSwipe {
         x /= 4
         y /= 4
         if x > 0.14 && x > abs(y) {
+            verticalDirection = nil
             finished = true
             return nil
         }
-        guard abs(y) >= 0.14, abs(y) > x * 1.6,
-              (y > 0 ? smallestY >= 0.08 : largestY <= -0.08) else { return nil }
+        let alignedTravel = y > 0 ? smallestY : -largestY
+        guard abs(y) >= 0.025, abs(y) > x * 1.6, alignedTravel >= 0.012 else {
+            verticalDirection = nil
+            return nil
+        }
+        verticalDirection = y > 0 ? .up : .down
+        guard abs(y) >= 0.075, alignedTravel >= 0.04 else { return nil }
         finished = true
-        return y > 0 ? .up : .down
+        return verticalDirection
     }
 }
 
@@ -65,6 +75,7 @@ private typealias FrameCallback = @convention(c) (UnsafeRawPointer?, UnsafeRawPo
 private struct TrackpadFrames: Sendable {
     var onSwipe: (@Sendable (SwipeDirection) -> Void)?
     var devices: [UInt: FourFingerSwipe] = [:]
+    var verticalGestures: [UInt: (SwipeDirection, ContinuousClock.Instant)] = [:]
 }
 
 private let trackpadFrames = Mutex(TrackpadFrames())
@@ -76,6 +87,7 @@ private let receiveTrackpadFrame: FrameCallback = { device, data, count, time, _
         guard let onSwipe = state.onSwipe else { return nil }
         if count < 3 {
             state.devices.removeValue(forKey: deviceID)
+            state.verticalGestures.removeValue(forKey: deviceID)
             return nil
         }
         var contacts: [SwipeContact] = []
@@ -91,8 +103,9 @@ private let receiveTrackpadFrame: FrameCallback = { device, data, count, time, _
                 contacts.append(SwipeContact(id: contact.load(fromByteOffset: 16, as: Int32.self), x: x, y: y))
             }
         }
-        guard let swipe = state.devices[deviceID, default: FourFingerSwipe()].update(contacts, at: time) else { return nil }
-        return (swipe, onSwipe)
+        let swipe = state.devices[deviceID, default: FourFingerSwipe()].update(contacts, at: time)
+        state.verticalGestures[deviceID] = state.devices[deviceID]?.verticalDirection.map { ($0, .now) }
+        return swipe.map { ($0, onSwipe) }
     }
     if let (direction, onSwipe) = event { onSwipe(direction) }
     return 0
@@ -166,10 +179,19 @@ final class TrackpadSwipe {
         trackpadFrames.withLock { state in
             state.onSwipe = nil
             state.devices.removeAll()
+            state.verticalGestures.removeAll()
         }
         for device in registered.values { disconnect(device) }
         registered.removeAll()
         callback?(false)
+    }
+
+    func isScrollingWithFourFingers(allowDown: Bool, at now: ContinuousClock.Instant) -> Bool {
+        trackpadFrames.withLock { state in
+            state.verticalGestures.values.contains { direction, time in
+                (direction == .up || allowDown) && time.duration(to: now) < .milliseconds(100)
+            }
+        }
     }
 
     func refreshDevices() {
@@ -195,7 +217,11 @@ final class TrackpadSwipe {
     private func disconnect(_ device: Device) {
         unregister(device.pointer, receiveTrackpadFrame)
         stopDevice(device.pointer, 0)
-        trackpadFrames.withLock { $0.devices[UInt(bitPattern: device.pointer)] = nil }
+        let deviceID = UInt(bitPattern: device.pointer)
+        trackpadFrames.withLock {
+            $0.devices[deviceID] = nil
+            $0.verticalGestures[deviceID] = nil
+        }
     }
 
     private func observeConnections() {

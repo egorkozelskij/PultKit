@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor
 final class Palette: NSPanel {
     weak var controller: Spaceboard?
+    private var zoomedDuringPinch = false
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -18,6 +19,14 @@ final class Palette: NSPanel {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         controller?.captureSpaceShortcut(event) == true || super.performKeyEquivalent(with: event)
+    }
+
+    @objc func handleMagnification(_ gesture: NSMagnificationGestureRecognizer) {
+        if gesture.state == .began { zoomedDuringPinch = false }
+        guard gesture.state == .began || gesture.state == .changed || gesture.state == .ended,
+              !zoomedDuringPinch, abs(gesture.magnification) >= 0.06 else { return }
+        zoomedDuringPinch = true
+        controller?.stepGridZoom(by: gesture.magnification > 0 ? 1 : -1)
     }
 }
 
@@ -87,6 +96,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
     private var pendingShortcut: Shortcut?
     private var eventTap: CFMachPort?
     private var tapSource: CFRunLoopSource?
+    private var lastReservedScroll: ContinuousClock.Instant?
     private var permissionTimer: Timer?
     private var commandReleaseTimer: Timer?
     private var tabIsDown = false
@@ -108,7 +118,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
            CommandLine.arguments.indices.contains(index + 1) {
             do {
                 try DemoArtwork.render(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]),
-                                       support: CommandLine.arguments.contains("--support"))
+                                       arguments: Array(CommandLine.arguments.dropFirst(index + 2)))
             } catch {
                 FileHandle.standardError.write(Data("Could not render demo: \(error.localizedDescription)\n".utf8))
                 exit(1)
@@ -223,6 +233,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
 
     private func refreshTrackpad() {
         guard board.gestureEnabled, let trackpad else {
+            lastReservedScroll = nil
             trackpad?.stop()
             return
         }
@@ -231,7 +242,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
                 guard let self, self.board.gestureEnabled else { return }
                 switch direction {
                 case .up where self.palette?.isVisible != true: self.show()
-                case .down: self.hide()
+                case .down where self.palette?.isVisible == true: self.hide()
                 default: break
                 }
             }
@@ -308,6 +319,9 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openPalette() { show() }
+
+    func stepGridZoom(by offset: Int) { board.stepZoom(by: offset) }
+
     @objc private func openAccess() {
         board.system.requestAccess()
         waitForKeyboardPermission()
@@ -445,6 +459,8 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
             glass.layer?.masksToBounds = true
             glass.layer?.borderWidth = 0.75
             glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.17).cgColor
+            glass.addGestureRecognizer(NSMagnificationGestureRecognizer(target: panel,
+                action: #selector(Palette.handleMagnification(_:))))
             content.translatesAutoresizingMaskIntoConstraints = false
             glass.addSubview(content)
             NSLayoutConstraint.activate([
@@ -753,7 +769,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
 
     private func startTap() {
         guard eventTap == nil, board.authorized else { return }
-        let kinds: [CGEventType] = [.keyDown, .keyUp, .flagsChanged]
+        let kinds: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .scrollWheel]
         let mask = kinds.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
         let reference = Unmanaged.passUnretained(self).toOpaque()
         let callback: CGEventTapCallBack = { _, type, event, reference in
@@ -779,7 +795,35 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         if let eventTap { CFMachPortInvalidate(eventTap) }
         tapSource = nil
         eventTap = nil
+        lastReservedScroll = nil
         if board.keyboardAvailable { board.keyboardAvailable = false }
+    }
+
+    private func reserveTrackpadScroll(_ event: CGEvent) -> Bool {
+        guard board.gestureEnabled, board.trackpadAvailable,
+              event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0 else { return false }
+        let now = ContinuousClock.now
+        let recent = lastReservedScroll.map { $0.duration(to: now) < .milliseconds(150) } ?? false
+        let momentum = CGMomentumScrollPhase(rawValue: UInt32(truncatingIfNeeded:
+            event.getIntegerValueField(.scrollWheelEventMomentumPhase)))
+        if let momentum, momentum != .none {
+            lastReservedScroll = recent && momentum != .end ? now : nil
+            return recent
+        }
+
+        let phase = CGScrollPhase(rawValue: UInt32(truncatingIfNeeded:
+            event.getIntegerValueField(.scrollWheelEventScrollPhase)))
+        if phase == .began || phase == .mayBegin || phase == .cancelled { lastReservedScroll = nil }
+        let vertical = abs(event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1))
+        let horizontal = abs(event.getDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2))
+        guard phase == .began || phase == .changed, vertical > horizontal,
+              trackpad?.isScrollingWithFourFingers(
+                  allowDown: palette?.isVisible == true || (recent && phase == .changed), at: now) == true else {
+            if phase == .changed { lastReservedScroll = nil }
+            return false
+        }
+        lastReservedScroll = now
+        return true
     }
 
     private func handleGlobal(_ type: CGEventType, _ event: CGEvent) -> Bool {
@@ -788,6 +832,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
             return false
         }
         guard event.getIntegerValueField(.eventSourceUserData) != Spaces.navigationEventTag else { return false }
+        if type == .scrollWheel { return reserveTrackpadScroll(event) }
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         let flags = event.flags.intersection(Shortcut.mask)
         if type == .flagsChanged {

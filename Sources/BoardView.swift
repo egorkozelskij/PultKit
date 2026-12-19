@@ -11,7 +11,6 @@ struct BoardView: View {
     var updatePanelLayout: (Bool) -> Void = { _ in }
     var moveToDisplay: (String, String) -> Void = { _, _ in }
     var droppedOutsideBoard: (String) -> Void = { _ in }
-    var renderingPreview = false
     @FocusState private var searchFocused: Bool
     @State private var moving: String?
     @State private var assigning: String?
@@ -35,7 +34,8 @@ struct BoardView: View {
     private let edge = Color.white.opacity(0.13)
     private var gridSpacing: CGFloat { board.gridSpacing }
     private var cardPadding: CGFloat { max(4, 9 * board.gridZoom.scale) }
-    private var iconSize: CGFloat { max(12, 21 * board.gridZoom.scale) }
+    private var iconSize: CGFloat { max(12, 42 * board.gridZoom.scale) }
+    private var shortcutSize: CGFloat { max(9, 20 * board.gridZoom.scale) }
     private var titleSize: CGFloat { max(8, 12 * board.gridZoom.scale) }
     private var detailSize: CGFloat { max(7, 10 * board.gridZoom.scale) }
     private var indicatorSize: CGFloat { max(4, 6 * board.gridZoom.scale) }
@@ -70,7 +70,6 @@ struct BoardView: View {
             moving = nil
             updatePanelLayout(editing)
         }
-        .onChange(of: board.gridZoom) { _, _ in updatePanelLayout(false) }
         .onChange(of: board.openCardsCollapsed) { _, collapsed in
             if collapsed { assigning = nil }
             updatePanelLayout(!collapsed)
@@ -82,16 +81,10 @@ struct BoardView: View {
             if !board.editing {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    if renderingPreview {
-                        Text("Search Spaces")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        TextField("Search Spaces", text: $board.query)
-                            .textFieldStyle(.plain)
-                            .focused($searchFocused)
-                            .accessibilityLabel("Search Spaces")
-                    }
+                    TextField("Search Spaces", text: $board.query)
+                        .textFieldStyle(.plain)
+                        .focused($searchFocused)
+                        .accessibilityLabel("Search Spaces")
                     if !board.query.isEmpty {
                         Button { board.query = "" } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -171,34 +164,25 @@ struct BoardView: View {
             let visible = geometry.bounds(of: .scrollView).map { bounds.intersection($0) } ?? bounds
             return GridGeometry(frame: geometry.frame(in: .named(boardSpace)), visible: visible)
         } action: { gridGeometry = $0 }
-        return Group {
-            if renderingPreview {
-                content.frame(maxHeight: .infinity, alignment: .top)
-            } else {
-                VStack(spacing: 0) {
-                    GeometryReader { viewport in
-                        let width = viewport.size.width
-                        let usable = max(0, width - 2 * gridHorizontalPadding + gridSpacing)
-                        let extra = max(0, columns - board.preferredColumns)
-                        let gridWidth = width + usable * CGFloat(extra) / CGFloat(board.preferredColumns)
-                        ScrollViewReader { reader in
-                            ScrollView([.vertical, .horizontal]) {
-                                content.frame(width: gridWidth)
-                            }
-                            .defaultScrollAnchor(.topLeading)
-                            .onChange(of: board.selected) { _, selected in
-                                if let selected, selected.hasPrefix("pin:") { reader.scrollTo(selected) }
-                            }
-                        }
+        return VStack(spacing: 0) {
+            GeometryReader { viewport in
+                let width = viewport.size.width
+                let usable = max(0, width - 2 * gridHorizontalPadding + gridSpacing)
+                let extra = max(0, columns - board.preferredColumns)
+                let gridWidth = width + usable * CGFloat(extra) / CGFloat(board.preferredColumns)
+                ScrollViewReader { reader in
+                    ScrollView([.vertical, .horizontal]) {
+                        content.frame(width: gridWidth)
                     }
-                    .simultaneousGesture(MagnifyGesture(minimumScaleDelta: 0.12).onEnded {
-                        board.magnifyGrid(by: $0.magnification)
-                    })
-                    if board.editing || !openCards.isEmpty {
-                        Divider().overlay(edge)
-                        openCardStrip(openCards).fixedSize(horizontal: false, vertical: true)
+                    .defaultScrollAnchor(.topLeading)
+                    .onChange(of: board.selected) { _, selected in
+                        if let selected, selected.hasPrefix("pin:") { reader.scrollTo(selected) }
                     }
                 }
+            }
+            if board.editing || !openCards.isEmpty {
+                Divider().overlay(edge)
+                openCardStrip(openCards).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -260,14 +244,9 @@ struct BoardView: View {
         Group {
             if let placement, let space, matches.contains(placement.selectionID) {
                 let item = BoardCard(space: space, placement: placement)
-                if !renderingPreview {
-                    card(item)
-                        .highPriorityGesture(layoutDrag(id: item.id, placement: placement, space: space))
-                        .contextMenu { cardActions(item) }
-                } else {
-                    card(item)
-                        .contextMenu { cardActions(item) }
-                }
+                card(item)
+                    .highPriorityGesture(layoutDrag(id: item.id, placement: placement, space: space))
+                    .contextMenu { cardActions(item) }
             } else if let placement, space == nil, board.query.isEmpty {
                 if board.editing {
                     Button { edit(placement) } label: { unavailableCard(placement) }
@@ -314,7 +293,7 @@ struct BoardView: View {
     private func unavailableCard(_ placement: Placement) -> some View {
         let isSelected = board.recording == placement.spaceID
         return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 5) {
+            HStack(alignment: .top, spacing: 5) {
                 if let icon = board.icon(for: placement) {
                     Image(nsImage: icon).resizable().frame(width: iconSize, height: iconSize)
                         .saturation(0.5).opacity(0.58)
@@ -323,13 +302,12 @@ struct BoardView: View {
                         .font(.system(size: iconSize * 0.76)).frame(width: iconSize, height: iconSize).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if let shortcut = placement.shortcut {
-                    Text(shortcut.label).font(.system(size: detailSize, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .trailing, spacing: 4) {
+                    if let shortcut = placement.shortcut { shortcutBadge(shortcut, dimmed: true) }
+                    Circle()
+                        .fill(Color(red: 0.94, green: 0.33, blue: 0.36))
+                        .frame(width: indicatorSize, height: indicatorSize)
                 }
-                Circle()
-                    .fill(Color(red: 0.94, green: 0.33, blue: 0.36))
-                    .frame(width: indicatorSize, height: indicatorSize)
             }
             Spacer(minLength: 0)
             Text(placement.name).font(.system(size: titleSize, weight: .semibold)).lineLimit(1)
@@ -409,6 +387,17 @@ struct BoardView: View {
             .contextMenu { cardActions(item) }
     }
 
+    private func shortcutBadge(_ shortcut: Shortcut, dimmed: Bool = false) -> some View {
+        Text(shortcut.label)
+            .font(.system(size: shortcutSize, weight: .semibold, design: .monospaced))
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .foregroundStyle(dimmed ? .white.opacity(0.62) : .white)
+            .padding(.horizontal, max(3, 6 * board.gridZoom.scale))
+            .padding(.vertical, max(1, 2 * board.gridZoom.scale))
+            .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))
+    }
+
     private func card(_ item: BoardCard) -> some View {
         let space = item.space
         let shortcut = item.placement?.shortcut
@@ -425,29 +414,34 @@ struct BoardView: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) {
-                    if let image = space.app?.icon ?? space.previewIcon {
-                        Image(nsImage: image).resizable().frame(width: iconSize, height: iconSize)
-                    } else {
-                        Image(systemName: space.previewSymbol ?? "macwindow").font(.system(size: iconSize * 0.73))
-                            .frame(width: iconSize, height: iconSize).foregroundStyle(accent)
+                HStack(alignment: .top, spacing: 4) {
+                    VStack(spacing: 1) {
+                        if let image = space.app?.icon ?? space.previewIcon {
+                            Image(nsImage: image).resizable().frame(width: iconSize, height: iconSize)
+                        } else {
+                            Image(systemName: space.previewSymbol ?? "macwindow").font(.system(size: iconSize * 0.73))
+                                .frame(width: iconSize, height: iconSize).foregroundStyle(accent)
+                        }
+                        if windowCount > 1, board.gridZoom.scale >= 0.7 {
+                            HStack(spacing: 2) {
+                                Image(systemName: "square.on.square")
+                                Text("\(windowCount)").monospacedDigit()
+                            }
+                            .font(.system(size: detailSize, weight: .semibold))
+                            .foregroundStyle(accent)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(.black.opacity(0.46), in: Capsule())
+                            .help("Windows")
+                        }
                     }
                     Spacer(minLength: 0)
-                    if windowCount > 1, board.gridZoom.scale >= 0.7 {
-                        Label("\(windowCount)", systemImage: "square.on.square")
-                            .font(.system(size: detailSize - 1, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .help("Windows")
-                    }
-                    if let shortcut {
-                        Text(shortcut.label)
-                            .font(.system(size: detailSize, weight: .medium, design: .monospaced))
-                            .lineLimit(1)
-                            .foregroundStyle(accent)
-                    }
-                    if space.current {
-                        Circle().fill(accent).frame(width: indicatorSize, height: indicatorSize)
-                            .accessibilityLabel("Current Space")
+                    VStack(alignment: .trailing, spacing: 4) {
+                        if let shortcut { shortcutBadge(shortcut) }
+                        if space.current {
+                            Circle().fill(accent).frame(width: indicatorSize, height: indicatorSize)
+                                .accessibilityLabel("Current Space")
+                        }
                     }
                 }
                 Spacer(minLength: 0)
@@ -462,7 +456,7 @@ struct BoardView: View {
             .frame(height: board.cardHeight)
             .background(highlighted ? selectionColor.opacity(0.15) : tile, in: RoundedRectangle(cornerRadius: 10))
             .background {
-                if board.thumbnailsEnabled, !renderingPreview, let preview = previews.image(for: space.id) {
+                if board.thumbnailsEnabled, let preview = previews.image(for: space.id) {
                     GeometryReader { geometry in
                         Image(nsImage: preview)
                             .resizable()
@@ -586,19 +580,20 @@ struct BoardView: View {
     private var zoomControls: some View {
         HStack(spacing: 0) {
             Button { board.stepZoom(by: -1) } label: {
-                Image(systemName: "minus").frame(width: 24, height: 24)
+                Image(systemName: "minus").frame(width: 28, height: 26).contentShape(Rectangle())
             }
             .accessibilityLabel("Zoom out")
             .help("Zoom out")
             .disabled(board.gridZoom == .smallest)
             Button { board.gridZoom = .standard } label: {
-                Text("\(board.gridZoom.rawValue)%").monospacedDigit().frame(minWidth: 42, minHeight: 24)
+                Text("\(board.gridZoom.rawValue)%").monospacedDigit()
+                    .frame(minWidth: 42, minHeight: 26).contentShape(Rectangle())
             }
             .accessibilityLabel("Reset grid zoom")
             .accessibilityValue(Text("\(board.gridZoom.rawValue)%"))
             .help("Reset grid zoom")
             Button { board.stepZoom(by: 1) } label: {
-                Image(systemName: "plus").frame(width: 24, height: 24)
+                Image(systemName: "plus").frame(width: 28, height: 26).contentShape(Rectangle())
             }
             .accessibilityLabel("Zoom in")
             .help("Zoom in")
