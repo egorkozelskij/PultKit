@@ -20,7 +20,7 @@
 "Enable ⌘Tab" = "Enable ⌘Tab";
 "Allow keyboard shortcuts" = "Allow keyboard shortcuts";
 "Row %d, column %d" = "Row %d, column %d";
-"Press a shortcut for “%@”" = "Press a shortcut for “%@”";
+"Press a shortcut for “%@” or Esc to unpin." = "Press a shortcut for “%@” or Esc to unpin.";
 "The saved layout could not be read. The original file was kept." = "The saved layout could not be read. The original file was kept.";
 "Include ⌘, ⌥ or ⌃ in the shortcut." = "Include ⌘, ⌥ or ⌃ in the shortcut.";
 "This shortcut is reserved for opening the board." = "This shortcut is reserved for opening the board.";
@@ -59,8 +59,17 @@
 "Shortcuts" = "Shortcuts";
 "Trackpad" = "Trackpad";
 "Show display names on cards" = "Show display names on cards";
+"Use a separate grid on each display" = "Use a separate grid on each display";
+"Expand the board to fill the display" = "Expand the board to fill the display";
+"Blur the background behind the board" = "Blur the background behind the board";
+"Spaceboard background" = "Spaceboard background";
+"Choose an empty cell on the destination display." = "Choose an empty cell on the destination display.";
+"The Space was moved. Click its card to focus it." = "The Space was moved. Click its card to focus it.";
 "Allow Spaceboard in Login Items" = "Allow Spaceboard in Login Items";
 "Enable per-Space shortcuts" = "Enable per-Space shortcuts";
+"Show shortcut hints while holding modifiers" = "Show shortcut hints while holding modifiers";
+"Starting modifiers come from your saved Space shortcuts." = "Starting modifiers come from your saved Space shortcuts.";
+"Space shortcuts" = "Space shortcuts";
 "Press a shortcut…" = "Press a shortcut…";
 "Record the board shortcut" = "Record the board shortcut";
 "Reset" = "Reset";
@@ -72,6 +81,7 @@
 "Allow screen recording for thumbnails" = "Allow screen recording for thumbnails";
 "Move to display" = "Move to display";
 "Drop on the grid to pin or move a card." = "Drop on the grid to pin or move a card.";
+"Drop on the open apps strip to unpin." = "Drop on the open apps strip to unpin.";
 "Zoom out" = "Zoom out";
 "Zoom in" = "Zoom in";
 "Reset grid zoom" = "Reset grid zoom";
@@ -83,7 +93,7 @@
 "Enable the board shortcut" = "Enable the board shortcut";
 "Could not switch directly. Click the card to try with Mission Control." = "Could not switch directly. Click the card to try with Mission Control.";
 "Open apps and desktops" = "Open apps and desktops";
-"No open apps or desktops" = "No open apps or desktops";
+"No unpinned apps or desktops" = "No unpinned apps or desktops";
 "Collapsed" = "Collapsed";
 "Expanded" = "Expanded";
 "Drag pinned cards to rearrange them." = "Drag pinned cards to rearrange them.";
@@ -93,3 +103,13 @@
 "Window %d" = "Window %d";
 "Choose a cell for “%@”" = "Choose a cell for “%@”";
 "Select an app or desktop below, then choose a cell. Drag pinned cards to rearrange them." = "Select an app or desktop below, then choose a cell. Drag pinned cards to rearrange them.";
+
+"Apply order in Mission Control" = "Apply order in Mission Control";
+"Reorders the Spaces on this display to match the grid." = "Reorders the Spaces on this display to match the grid.";
+"Turn off automatic Space rearrangement in Desktop & Dock first." = "Turn off automatic Space rearrangement in Desktop & Dock first.";
+"Pin at least two different Spaces on this display." = "Pin at least two different Spaces on this display.";
+"Mission Control already matches this grid." = "Mission Control already matches this grid.";
+"Mission Control order applied." = "Mission Control order applied.";
+"macOS did not confirm the requested Space order." = "macOS did not confirm the requested Space order.";
+
+"%@ → Press the second shortcut, or wait to save." = "%@ → Press the second shortcut, or wait to save.";

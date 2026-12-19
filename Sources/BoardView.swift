@@ -1,6 +1,90 @@
 import AppKit
 import SwiftUI
 
+enum BoardDropTarget: Equatable {
+    case cell(Cell)
+    case openCards
+}
+
+struct BoardDropZones: Equatable {
+    struct Grid: Equatable {
+        var frame: CGRect = .zero
+        var visible: CGRect = .zero
+    }
+
+    var grid = Grid()
+    var strip: CGRect = .zero
+    static let horizontalPadding: CGFloat = 21
+    static let verticalPadding: CGFloat = 17
+
+    @MainActor
+    func target(at location: CGPoint, in board: Board) -> BoardDropTarget? {
+        if strip.contains(location) { return .openCards }
+        let point = CGPoint(x: location.x - grid.frame.minX, y: location.y - grid.frame.minY)
+        let width = grid.frame.width - 2 * Self.horizontalPadding
+        let x = point.x - Self.horizontalPadding
+        let y = point.y - Self.verticalPadding
+        guard grid.visible.contains(point), x >= 0, x < width, y >= 0 else { return nil }
+        let step = (width + board.gridSpacing) / CGFloat(board.columns)
+        let column = Int((x + board.gridSpacing / 2) / step)
+        let row = Int(y / (board.gridCardHeight + board.gridSpacing))
+        guard column < board.columns, row < board.rows else { return nil }
+        return .cell(Cell(row: row, column: column))
+    }
+}
+
+struct ShortcutHint {
+    struct Candidate {
+        let placement: Placement
+        let shortcut: Shortcut
+        let space: Space?
+    }
+
+    let filter: ShortcutHintFilter
+    let candidates: [Candidate]
+    let columns: Int
+}
+
+private struct CardContextMenu: ViewModifier {
+    let makeMenu: () -> NSMenu
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(MenuAnchor(makeMenu: makeMenu))
+            .accessibilityAction(.showMenu) {
+                makeMenu().popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            }
+    }
+
+    // Build the native menu on demand to avoid SwiftUI retaining detached card responders.
+    private struct MenuAnchor: NSViewRepresentable {
+        let makeMenu: () -> NSMenu
+
+        func makeNSView(context: Context) -> Anchor { Anchor() }
+
+        func updateNSView(_ view: Anchor, context: Context) { view.makeMenu = makeMenu }
+
+        static func dismantleNSView(_ view: Anchor, coordinator: ()) { view.makeMenu = nil }
+
+        final class Anchor: NSView {
+            var makeMenu: (() -> NSMenu)?
+
+            override func hitTest(_ point: NSPoint) -> NSView? {
+                guard let event = NSApp.currentEvent,
+                      event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+                else { return nil }
+                return super.hitTest(point)
+            }
+
+            override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
+
+            override func mouseDown(with event: NSEvent) {
+                if let menu = menu(for: event) { NSMenu.popUpContextMenu(menu, with: event, for: self) }
+            }
+        }
+    }
+}
+
 struct BoardView: View {
     @ObservedObject var board: Board
     @ObservedObject var previews = SpacePreviews()
@@ -8,24 +92,25 @@ struct BoardView: View {
     let close: () -> Void
     let enableKeyboard: () -> Void
     var openSettings: () -> Void = {}
+    var focusForShortcutRecording: () -> Void = {}
+    var applyMissionControlOrder: () -> Void = {}
     var updatePanelLayout: (Bool) -> Void = { _ in }
     var moveToDisplay: (String, String) -> Void = { _, _ in }
     var droppedOutsideBoard: (String) -> Void = { _ in }
+    var trackExternalDrop: (String?) -> Void = { _ in }
+    var updateDropZones: (BoardDropZones) -> Void = { _ in }
+    var shortcutHint: ShortcutHint?
+    var chooseHint: (Shortcut) -> Void = { _ in }
     @FocusState private var searchFocused: Bool
     @State private var moving: String?
     @State private var assigning: String?
     @GestureState private var dragging: String?
-    @GestureState private var dropCell: Cell?
-    @State private var gridGeometry = GridGeometry(frame: .zero, visible: .zero)
-
-    private struct GridGeometry: Equatable {
-        let frame: CGRect
-        let visible: CGRect
-    }
+    @GestureState private var localDrop: BoardDropTarget?
+    @State private var dropZones = BoardDropZones()
 
     private let boardSpace = "spaceboard-panel"
-    private let gridHorizontalPadding: CGFloat = 21
-    private let gridVerticalPadding: CGFloat = 17
+    private let gridHorizontalPadding = BoardDropZones.horizontalPadding
+    private let gridVerticalPadding = BoardDropZones.verticalPadding
 
     private let accent = Color.white.opacity(0.91)
     private let selectionColor = Color(nsColor: .systemBlue)
@@ -33,14 +118,21 @@ struct BoardView: View {
     private let tile = Color.white.opacity(0.068)
     private let edge = Color.white.opacity(0.13)
     private var gridSpacing: CGFloat { board.gridSpacing }
-    private var cardPadding: CGFloat { max(4, 9 * board.gridZoom.scale) }
-    private var iconSize: CGFloat { max(12, 42 * board.gridZoom.scale) }
-    private var shortcutSize: CGFloat { max(9, 20 * board.gridZoom.scale) }
-    private var titleSize: CGFloat { max(8, 12 * board.gridZoom.scale) }
-    private var detailSize: CGFloat { max(7, 10 * board.gridZoom.scale) }
+    private var cardMetrics: BoardCardMetrics { board.cardMetrics }
     private var indicatorSize: CGFloat { max(4, 6 * board.gridZoom.scale) }
 
     var body: some View {
+        Group {
+            if let shortcutHint {
+                shortcutHintContent(shortcutHint)
+            } else {
+                standardBoard
+            }
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var standardBoard: some View {
         VStack(spacing: 0) {
             header.fixedSize(horizontal: false, vertical: true).layoutPriority(1)
             Divider().overlay(edge)
@@ -52,8 +144,11 @@ struct BoardView: View {
                 grid
             }
             Divider().overlay(edge)
+            openCardStrip(board.openCards).fixedSize(horizontal: false, vertical: true)
+            Divider().overlay(edge)
             footer.fixedSize(horizontal: false, vertical: true).layoutPriority(1)
         }
+        .padding(board.fullDisplayLayout?.insets ?? EdgeInsets())
         .coordinateSpace(name: boardSpace)
         .background {
             Color.black.opacity(0.21)
@@ -62,8 +157,9 @@ struct BoardView: View {
                                    startPoint: .top, endPoint: .bottom)
                 }
         }
-        .environment(\.colorScheme, .dark)
         .onAppear { searchFocused = !board.editing }
+        .onChange(of: dropZones) { _, zones in updateDropZones(zones) }
+        .onChange(of: dragging) { _, id in if id == nil { trackExternalDrop(nil) } }
         .onChange(of: board.editing) { _, editing in
             searchFocused = !editing
             assigning = nil
@@ -74,6 +170,36 @@ struct BoardView: View {
             if collapsed { assigning = nil }
             updatePanelLayout(!collapsed)
         }
+    }
+
+    private func shortcutHintContent(_ hint: ShortcutHint) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text(hint.filter.label).font(.system(.title3, design: .monospaced).weight(.semibold))
+                Text("Space shortcuts").foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 44)
+            Divider().overlay(edge)
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: gridSpacing), count: hint.columns),
+                          spacing: gridSpacing) {
+                    ForEach(hint.candidates.indices, id: \.self) { index in
+                        let candidate = hint.candidates[index]
+                        if let space = candidate.space {
+                            card(BoardCard(space: space, placement: candidate.placement), height: board.cardHeight) {
+                                chooseHint(candidate.shortcut)
+                            }
+                        } else {
+                            unavailableCard(candidate.placement, height: board.cardHeight)
+                        }
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .background(.black.opacity(0.21))
     }
 
     private var header: some View {
@@ -97,6 +223,17 @@ struct BoardView: View {
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .frame(maxWidth: 345)
                 .background(tile, in: RoundedRectangle(cornerRadius: 8))
+            } else {
+                Button(action: applyMissionControlOrder) {
+                    Label("Apply order in Mission Control", systemImage: "rectangle.3.group")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(tile, in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(accent)
+                .help("Reorders the Spaces on this display to match the grid.")
             }
             Spacer(minLength: 10)
             Button {
@@ -145,45 +282,46 @@ struct BoardView: View {
     }
 
     private var grid: some View {
-        let placements = Dictionary(uniqueKeysWithValues: board.placements.map { ($0.cell, $0) })
+        let placements = Dictionary(uniqueKeysWithValues: board.visiblePlacements.map { ($0.cell, $0) })
         let matches = Set(board.matches.map(\.id))
-        let openCards = board.openCards
         let columns = board.columns
+        let rowHeight = board.gridCardHeight
         let tracks = Array(repeating: GridItem(.flexible(minimum: 0), spacing: gridSpacing), count: columns)
         let content = LazyVGrid(columns: tracks, alignment: .leading, spacing: gridSpacing) {
             ForEach(0..<(board.rows * columns), id: \.self) { position in
                 let cell = Cell(row: position / columns, column: position % columns)
                 let location = placements[cell]
-                cellView(cell, location, location.flatMap { board.pinnedTargets[$0.spaceID] }, matches)
+                cellView(cell, location, location.flatMap { board.pinnedTargets[$0.spaceID] }, matches, height: rowHeight)
             }
         }
         .id(board.gridZoom)
         .padding(.horizontal, gridHorizontalPadding).padding(.vertical, gridVerticalPadding)
-        .onGeometryChange(for: GridGeometry.self) { geometry in
+        .onGeometryChange(for: BoardDropZones.Grid.self) { geometry in
             let bounds = CGRect(origin: .zero, size: geometry.size)
             let visible = geometry.bounds(of: .scrollView).map { bounds.intersection($0) } ?? bounds
-            return GridGeometry(frame: geometry.frame(in: .named(boardSpace)), visible: visible)
-        } action: { gridGeometry = $0 }
-        return VStack(spacing: 0) {
-            GeometryReader { viewport in
-                let width = viewport.size.width
-                let usable = max(0, width - 2 * gridHorizontalPadding + gridSpacing)
-                let extra = max(0, columns - board.preferredColumns)
-                let gridWidth = width + usable * CGFloat(extra) / CGFloat(board.preferredColumns)
-                ScrollViewReader { reader in
-                    ScrollView([.vertical, .horizontal]) {
-                        content.frame(width: gridWidth)
-                    }
-                    .defaultScrollAnchor(.topLeading)
-                    .onChange(of: board.selected) { _, selected in
-                        if let selected, selected.hasPrefix("pin:") { reader.scrollTo(selected) }
-                    }
+            return BoardDropZones.Grid(frame: geometry.frame(in: .named(boardSpace)), visible: visible)
+        } action: { dropZones.grid = $0 }
+        return GeometryReader { viewport in
+            let width = viewport.size.width
+            let usable = max(0, width - 2 * gridHorizontalPadding + gridSpacing)
+            let extra = max(0, columns - board.preferredColumns)
+            let gridWidth = width + usable * CGFloat(extra) / CGFloat(board.preferredColumns)
+            ScrollViewReader { reader in
+                ScrollView([.vertical, .horizontal]) {
+                    content.frame(width: gridWidth)
+                }
+                .defaultScrollAnchor(.topLeading)
+                .onChange(of: board.selected) { _, selected in
+                    if let selected, selected.hasPrefix("pin:") { reader.scrollTo(selected) }
                 }
             }
-            if board.editing || !openCards.isEmpty {
-                Divider().overlay(edge)
-                openCardStrip(openCards).fixedSize(horizontal: false, vertical: true)
-            }
+        }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            max(0, geometry.size.height - 2 * gridVerticalPadding)
+        } action: { board.updateGridViewportHeight($0) }
+        .onDisappear {
+            dropZones.grid = BoardDropZones.Grid()
+            board.updateGridViewportHeight(0)
         }
     }
 
@@ -208,12 +346,14 @@ struct BoardView: View {
             if !board.openCardsCollapsed { openCardStripContents(cards) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(localDrop == .openCards || board.incomingDrop == .openCards ? selectionColor.opacity(0.18) : .clear)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(boardSpace)) } action: { dropZones.strip = $0 }
     }
 
     @ViewBuilder
     private func openCardStripContents(_ cards: [BoardCard]) -> some View {
         if cards.isEmpty {
-            Text("No open apps or desktops")
+            Text("No unpinned apps or desktops")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, gridHorizontalPadding)
@@ -240,23 +380,23 @@ struct BoardView: View {
 
     @ViewBuilder
     private func cellView(_ cell: Cell, _ placement: Placement?, _ space: Space?,
-                          _ matches: Set<String>) -> some View {
+                          _ matches: Set<String>, height: CGFloat) -> some View {
         Group {
             if let placement, let space, matches.contains(placement.selectionID) {
                 let item = BoardCard(space: space, placement: placement)
-                card(item)
+                card(item, height: height)
                     .highPriorityGesture(layoutDrag(id: item.id, placement: placement, space: space))
-                    .contextMenu { cardActions(item) }
+                    .modifier(CardContextMenu { NSHostingMenu(rootView: cardActions(item)) })
             } else if let placement, space == nil, board.query.isEmpty {
                 if board.editing {
-                    Button { edit(placement) } label: { unavailableCard(placement) }
+                    Button { edit(placement) } label: { unavailableCard(placement, height: height) }
                         .buttonStyle(.plain)
                         .highPriorityGesture(layoutDrag(id: placement.selectionID, placement: placement))
-                        .contextMenu {
-                            Button("Remove from grid") { board.removePin(placement) }
-                        }
+                        .modifier(CardContextMenu {
+                            NSHostingMenu(rootView: Button(localized("Remove from grid")) { board.removePin(placement) })
+                        })
                 } else {
-                    unavailableCard(placement)
+                    unavailableCard(placement, height: height)
                         .highPriorityGesture(layoutDrag(id: placement.selectionID, placement: placement))
                 }
             } else if board.editing, moving != nil || assigning != nil {
@@ -277,45 +417,41 @@ struct BoardView: View {
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity)
-        .frame(height: board.cardHeight)
+        .frame(height: height)
         .clipped()
         .id(placement?.selectionID ?? "cell:\(cell.row):\(cell.column)")
         .overlay {
-            if dropCell == cell, placement?.selectionID != dragging {
+            if board.incomingDrop == .cell(cell) || (localDrop == .cell(cell) && placement?.selectionID != dragging) {
                 RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(accent, lineWidth: 1.4)
+                    .strokeBorder(board.incomingDrop == .cell(cell) ? selectionColor : accent, lineWidth: 1.6)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         }
     }
 
-    private func unavailableCard(_ placement: Placement) -> some View {
+    private func unavailableCard(_ placement: Placement, height: CGFloat) -> some View {
         let isSelected = board.recording == placement.spaceID
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: 5) {
+        return VStack(alignment: .leading, spacing: cardMetrics.spacing) {
+            HStack(alignment: .top, spacing: cardMetrics.spacing) {
                 if let icon = board.icon(for: placement) {
-                    Image(nsImage: icon).resizable().frame(width: iconSize, height: iconSize)
+                    Image(nsImage: icon).resizable().frame(width: cardMetrics.iconSize, height: cardMetrics.iconSize)
                         .saturation(0.5).opacity(0.58)
                 } else {
                     Image(systemName: placement.bundleID == nil ? "macwindow" : "app")
-                        .font(.system(size: iconSize * 0.76)).frame(width: iconSize, height: iconSize).foregroundStyle(.secondary)
+                        .font(.system(size: cardMetrics.iconSize * 0.76))
+                        .frame(width: cardMetrics.iconSize, height: cardMetrics.iconSize).foregroundStyle(.secondary)
                 }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 4) {
-                    if let shortcut = placement.shortcut { shortcutBadge(shortcut, dimmed: true) }
-                    Circle()
-                        .fill(Color(red: 0.94, green: 0.33, blue: 0.36))
-                        .frame(width: indicatorSize, height: indicatorSize)
-                }
+                Spacer(minLength: 0)
+                cardMarkers(placement.shortcut, indicator: Color(red: 0.94, green: 0.33, blue: 0.36), dimmed: true)
             }
             Spacer(minLength: 0)
-            Text(placement.name).font(.system(size: titleSize, weight: .semibold)).lineLimit(1)
+            Text(placement.name).font(.system(size: cardMetrics.titleSize, weight: .semibold)).lineLimit(1)
                 .foregroundStyle(.secondary)
         }
-        .padding(cardPadding)
+        .padding(cardMetrics.padding)
         .frame(maxWidth: .infinity)
-        .frame(height: board.cardHeight)
+        .frame(height: height)
         .background(tile.opacity(0.64), in: RoundedRectangle(cornerRadius: 10))
         .overlay {
             RoundedRectangle(cornerRadius: 10)
@@ -336,6 +472,7 @@ struct BoardView: View {
         } else if let assigning, let target = board.target(for: assigning) {
             if board.assign(target, to: placement.cell) { self.assigning = nil }
         } else {
+            focusForShortcutRecording()
             board.recording = placement.spaceID
             board.selected = placement.selectionID
             board.status = nil
@@ -345,67 +482,118 @@ struct BoardView: View {
     private func layoutDrag(id: String, placement: Placement?, space: Space? = nil) -> some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .named(boardSpace))
             .updating($dragging) { _, state, _ in state = id }
-            .updating($dropCell) { value, state, _ in
+            .updating($localDrop) { value, state, _ in
                 state = dropDestination(at: value.location, movingPin: placement != nil)
             }
+            .onChanged { _ in
+                if let space { trackExternalDrop(space.id) }
+            }
             .onEnded { value in
-                if let destination = dropDestination(at: value.location, movingPin: placement != nil) {
+                defer { trackExternalDrop(nil) }
+                switch dropDestination(at: value.location, movingPin: placement != nil) {
+                case .cell(let destination):
                     if let placement { board.move(placement.spaceID, to: destination) }
-                    else if let space, board.assign(space, to: destination) { board.selectSpace(space.id) }
-                } else if !board.editing, let space, space.windowTarget == nil, NSScreen.screens.count > 1 {
-                    droppedOutsideBoard(space.id)
+                    else if let space, board.assign(space, to: destination) {
+                        assigning = nil
+                        board.selectSpace(space.id)
+                    }
+                case .openCards:
+                    if let placement {
+                        if moving == placement.spaceID { moving = nil }
+                        board.removePin(placement)
+                    }
+                case nil:
+                    if let space, NSScreen.screens.count > 1,
+                       board.displayID != nil || (!board.editing && space.windowTarget == nil) {
+                        droppedOutsideBoard(space.id)
+                    }
                 }
             }
     }
 
-    private func dropDestination(at location: CGPoint, movingPin: Bool) -> Cell? {
-        let point = CGPoint(x: location.x - gridGeometry.frame.minX, y: location.y - gridGeometry.frame.minY)
-        let columns = board.columns
-        let width = gridGeometry.frame.width - 2 * gridHorizontalPadding
-        let x = point.x - gridHorizontalPadding
-        let y = point.y - gridVerticalPadding
-        guard gridGeometry.visible.contains(point), x >= 0, x < width, y >= 0 else { return nil }
-        let step = (width + gridSpacing) / CGFloat(columns)
-        let column = Int((x + gridSpacing / 2) / step)
-        let row = Int((y + gridSpacing / 2) / (board.cardHeight + gridSpacing))
-        guard column < columns, row < board.rows else { return nil }
-        let cell = Cell(row: row, column: column)
-        return movingPin || !board.placements.contains(where: { $0.cell == cell }) ? cell : nil
+    private func dropDestination(at location: CGPoint, movingPin: Bool) -> BoardDropTarget? {
+        switch dropZones.target(at: location, in: board) {
+        case .cell(let cell) where movingPin || !board.visiblePlacements.contains(where: { $0.cell == cell }):
+            return .cell(cell)
+        case .openCards where movingPin:
+            return .openCards
+        default:
+            return nil
+        }
     }
 
     private var emptyCell: some View {
         RoundedRectangle(cornerRadius: 10)
             .strokeBorder(edge.opacity(board.editing || dragging != nil ? 1 : 0.36),
                           style: StrokeStyle(lineWidth: 1, dash: board.editing || dragging != nil ? [4, 4] : []))
-            .frame(height: board.cardHeight)
             .contentShape(Rectangle())
     }
 
     private func openCard(_ item: BoardCard) -> some View {
-        card(item)
+        card(item, height: board.cardHeight)
             .highPriorityGesture(layoutDrag(id: item.id, placement: nil, space: item.space))
-            .contextMenu { cardActions(item) }
+            .modifier(CardContextMenu { NSHostingMenu(rootView: cardActions(item)) })
     }
 
     private func shortcutBadge(_ shortcut: Shortcut, dimmed: Bool = false) -> some View {
-        Text(shortcut.label)
-            .font(.system(size: shortcutSize, weight: .semibold, design: .monospaced))
-            .lineLimit(1)
-            .minimumScaleFactor(0.65)
-            .foregroundStyle(dimmed ? .white.opacity(0.62) : .white)
-            .padding(.horizontal, max(3, 6 * board.gridZoom.scale))
-            .padding(.vertical, max(1, 2 * board.gridZoom.scale))
-            .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))
+        VStack(spacing: 0) {
+            if let second = shortcut.second {
+                shortcutLine(shortcut.label, size: cardMetrics.sequenceSize)
+                shortcutLine("+", size: cardMetrics.separatorSize)
+                shortcutLine(second.label, size: cardMetrics.sequenceSize)
+            } else {
+                shortcutLine(shortcut.label, size: cardMetrics.shortcutSize)
+            }
+        }
+        .foregroundStyle(dimmed ? .white.opacity(0.62) : .white)
+        .padding(.horizontal, max(3, 6 * board.gridZoom.scale))
+        .padding(.vertical, cardMetrics.badgeVerticalPadding)
+        .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(shortcut.displayLabel)
     }
 
-    private func card(_ item: BoardCard) -> some View {
+    private func shortcutLine(_ label: String, size: CGFloat) -> some View {
+        Text(label)
+            .font(.system(size: size, weight: .semibold, design: .monospaced))
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(height: cardMetrics.lineHeight(size))
+    }
+
+    @ViewBuilder
+    private func cardMarkers(_ shortcut: Shortcut?, indicator: Color?, dimmed: Bool = false) -> some View {
+        if let shortcut {
+            shortcutBadge(shortcut, dimmed: dimmed)
+                .overlay(alignment: .bottomTrailing) {
+                    if let indicator {
+                        statusDot(indicator, dimmed: dimmed)
+                            .offset(x: shortcut.second == nil ? 0 : indicatorSize / 2,
+                                    y: shortcut.second == nil ? indicatorSize + cardMetrics.spacing : indicatorSize / 2)
+                    }
+                }
+        } else if let indicator {
+            statusDot(indicator, dimmed: dimmed)
+        }
+    }
+
+    private func statusDot(_ color: Color, dimmed: Bool) -> some View {
+        Circle().fill(color).frame(width: indicatorSize, height: indicatorSize)
+            .accessibilityLabel("Current Space")
+            .accessibilityHidden(dimmed)
+    }
+
+    private func card(_ item: BoardCard, height: CGFloat, activate: (() -> Void)? = nil) -> some View {
         let space = item.space
         let shortcut = item.placement?.shortcut
-        let windowCount = board.windows(for: item).count
+        let windowCount = activate == nil ? board.windows(for: item).count : 0
         let isEditingCard = item.placement.map { board.recording == $0.spaceID } ?? false
-        let highlighted = board.selected == item.id || isEditingCard || dragging == item.id || assigning == space.id
+        let highlighted = activate == nil && (board.selected == item.id || isEditingCard || dragging == item.id || assigning == space.id)
         return Button {
-            if !board.editing {
+            if let activate {
+                activate()
+            } else if !board.editing {
                 choose(item.id)
             } else if let placement = item.placement {
                 edit(placement)
@@ -413,21 +601,21 @@ struct BoardView: View {
                 selectForPin(space)
             }
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .top, spacing: 4) {
+            VStack(alignment: .leading, spacing: cardMetrics.spacing) {
+                HStack(alignment: .top, spacing: cardMetrics.spacing) {
                     VStack(spacing: 1) {
                         if let image = space.app?.icon ?? space.previewIcon {
-                            Image(nsImage: image).resizable().frame(width: iconSize, height: iconSize)
+                            Image(nsImage: image).resizable().frame(width: cardMetrics.iconSize, height: cardMetrics.iconSize)
                         } else {
-                            Image(systemName: space.previewSymbol ?? "macwindow").font(.system(size: iconSize * 0.73))
-                                .frame(width: iconSize, height: iconSize).foregroundStyle(accent)
+                            Image(systemName: space.previewSymbol ?? "macwindow").font(.system(size: cardMetrics.iconSize * 0.73))
+                                .frame(width: cardMetrics.iconSize, height: cardMetrics.iconSize).foregroundStyle(accent)
                         }
                         if windowCount > 1, board.gridZoom.scale >= 0.7 {
                             HStack(spacing: 2) {
                                 Image(systemName: "square.on.square")
                                 Text("\(windowCount)").monospacedDigit()
                             }
-                            .font(.system(size: detailSize, weight: .semibold))
+                            .font(.system(size: cardMetrics.detailSize, weight: .semibold))
                             .foregroundStyle(accent)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
@@ -436,24 +624,18 @@ struct BoardView: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    VStack(alignment: .trailing, spacing: 4) {
-                        if let shortcut { shortcutBadge(shortcut) }
-                        if space.current {
-                            Circle().fill(accent).frame(width: indicatorSize, height: indicatorSize)
-                                .accessibilityLabel("Current Space")
-                        }
-                    }
+                    cardMarkers(shortcut, indicator: space.current ? accent : nil)
                 }
                 Spacer(minLength: 0)
-                Text(space.name).font(.system(size: titleSize, weight: .semibold)).lineLimit(1)
+                Text(space.name).font(.system(size: cardMetrics.titleSize, weight: .semibold)).lineLimit(1)
                 if board.showsDisplayNames {
                     Text(space.displayName.localizedCaseInsensitiveContains("Retina") ? "Retina" : space.displayName)
-                        .font(.system(size: detailSize)).lineLimit(1).foregroundStyle(.secondary)
+                        .font(.system(size: cardMetrics.detailSize)).lineLimit(1).foregroundStyle(.secondary)
                 }
             }
-            .padding(cardPadding)
+            .padding(cardMetrics.padding)
             .frame(maxWidth: .infinity)
-            .frame(height: board.cardHeight)
+            .frame(height: height)
             .background(highlighted ? selectionColor.opacity(0.15) : tile, in: RoundedRectangle(cornerRadius: 10))
             .background {
                 if board.thumbnailsEnabled, let preview = previews.image(for: space.id) {
@@ -498,7 +680,7 @@ struct BoardView: View {
     private func cardActions(_ item: BoardCard) -> some View {
         let windows = board.windows(for: item)
         if windows.count > 1 {
-            Menu("Windows") {
+            Menu(localized("Windows")) {
                 ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
                     let name = window.windowTitle.flatMap { $0.isEmpty ? nil : $0 } ?? localized("Window %d", index + 1)
                     Button {
@@ -511,15 +693,16 @@ struct BoardView: View {
             }
         }
         if board.editing, let placement = item.placement {
-            Button("Remove from grid") { board.removePin(placement) }
+            Button(localized("Remove from grid")) { board.removePin(placement) }
         }
-        if !board.editing, item.space.windowTarget == nil, NSScreen.screens.count > 1 {
+        if NSScreen.screens.count > 1,
+           board.displayID != nil || (!board.editing && item.space.windowTarget == nil) {
             displayMenu(for: item.space)
         }
     }
 
     private func displayMenu(for space: Space) -> some View {
-        Menu("Move to display") {
+        Menu(localized("Move to display")) {
             ForEach(board.system.displays.filter { $0.id != space.displayID }, id: \.id) { display in
                 Button {
                     moveToDisplay(space.id, display.id)
@@ -532,7 +715,9 @@ struct BoardView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            if dragging != nil {
+            if dragging?.hasPrefix("pin:") == true {
+                Text("Drop on the open apps strip to unpin.").foregroundStyle(accent)
+            } else if dragging != nil {
                 Text("Drop on the grid to pin or move a card.").foregroundStyle(accent)
             } else if let status = board.status {
                 Text(status).foregroundStyle(accent)
@@ -543,7 +728,12 @@ struct BoardView: View {
                 Text("Choose a destination cell.").foregroundStyle(accent)
                 Button("Cancel") { moving = nil }.buttonStyle(.borderless)
             } else if let id = board.recording, let placement = board.placements.first(where: { $0.spaceID == id }) {
-                Text(localized("Press a shortcut for “%@”", placement.name)).foregroundStyle(accent)
+                if let draft = board.shortcutDraft {
+                    Text(localized("%@ → Press the second shortcut, or wait to save.", draft.label))
+                        .foregroundStyle(accent)
+                } else {
+                    Text(localized("Press a shortcut for “%@” or Esc to unpin.", placement.name)).foregroundStyle(accent)
+                }
                 Button("Move") {
                     moving = id
                     board.recording = nil

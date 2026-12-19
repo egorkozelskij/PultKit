@@ -18,6 +18,7 @@ struct Space: Identifiable {
     var previewIcon: NSImage? = nil
     var windowTarget: AppFocus? = nil
     var windowTitle: String? = nil
+    var fullscreenTileCount: Int? = nil
 
     var windowIdentity: WindowIdentity? {
         guard let app, let windowID, let launchedAt = app.launchDate else { return nil }
@@ -63,8 +64,12 @@ final class Spaces {
     static let navigationEventTag: Int64 = 0x5350_4143_4542
     private typealias MainConnection = @convention(c) () -> Int32
     private typealias CopySpaces = @convention(c) (Int32) -> Unmanaged<CFArray>?
+    private typealias MoveManagedSpace = @convention(c) (Int32, UInt64, CFString, UInt64) -> Void
+    private typealias SelectManagedSpace = @convention(c) (Int32, CFString, UInt64) -> Void
     private let connection: MainConnection?
     private let copySpaces: CopySpaces?
+    private let moveManagedSpace: MoveManagedSpace?
+    private let selectManagedSpace: SelectManagedSpace?
     private let activeSpace: (@convention(c) (Int32) -> UInt64)?
     private let copyWindowSpaces: (@convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?)?
     private let windowNumber: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError)?
@@ -78,6 +83,12 @@ final class Spaces {
         let copy = library.flatMap { dlsym($0, "SLSCopyManagedDisplaySpaces") }
         connection = main.map { unsafeBitCast($0, to: MainConnection.self) }
         copySpaces = copy.map { unsafeBitCast($0, to: CopySpaces.self) }
+        moveManagedSpace = library.flatMap { dlsym($0, "SLSMoveManagedSpaceToDisplayIndex") }.map {
+            unsafeBitCast($0, to: MoveManagedSpace.self)
+        }
+        selectManagedSpace = library.flatMap { dlsym($0, "SLSManagedDisplaySetCurrentSpace") }.map {
+            unsafeBitCast($0, to: SelectManagedSpace.self)
+        }
         activeSpace = library.flatMap { dlsym($0, "SLSGetActiveSpace") }.map {
             unsafeBitCast($0, to: (@convention(c) (Int32) -> UInt64).self)
         }
@@ -110,7 +121,7 @@ final class Spaces {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
     }
 
-    private func displayID(_ screen: NSScreen) -> String? {
+    func displayID(_ screen: NSScreen) -> String? {
         guard let id = Self.screenID(screen),
               let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue(),
               let text = CFUUIDCreateString(nil, uuid) else { return nil }
@@ -132,13 +143,18 @@ final class Spaces {
         NSScreen.screens.first { $0.frame.contains(point) }.flatMap(displayID)
     }
 
+    private func managedDisplayID(_ display: [String: Any], primaryID: String?) -> String {
+        let id = (display["Display Identifier"] as? String ?? "MAIN").uppercased()
+        return id == "MAIN" ? primaryID ?? id : id
+    }
+
     func snapshot() -> [Space] {
         let displays = managedDisplays()
 
         let primaryID = NSScreen.screens.first.flatMap(displayID)
         let ordered = displays.sorted { first, second in
-            let lhs = (first["Display Identifier"] as? String ?? "").uppercased()
-            let rhs = (second["Display Identifier"] as? String ?? "").uppercased()
+            let lhs = managedDisplayID(first, primaryID: primaryID)
+            let rhs = managedDisplayID(second, primaryID: primaryID)
             if lhs == primaryID { return rhs != primaryID }
             if rhs == primaryID { return false }
             return lhs < rhs
@@ -147,7 +163,7 @@ final class Spaces {
         var spaces: [Space] = []
         var desktopNumber = 0
         for (index, display) in ordered.enumerated() {
-            let identifier = (display["Display Identifier"] as? String ?? "MAIN").uppercased()
+            let identifier = managedDisplayID(display, primaryID: primaryID)
             let name = screen(for: identifier)?.localizedName ?? localized("Display %d", index + 1)
             let entries = display["Spaces"] as? [[String: Any]] ?? []
             let current = Self.nativeID(display["Current Space"] as? [String: Any] ?? [:])
@@ -156,7 +172,8 @@ final class Spaces {
                 guard let native = Self.nativeID(entry), let type = entry["type"] as? Int,
                       type == 0 || type == 4 else { continue }
                 let tiles = entry["TileLayoutManager"] as? [String: Any]
-                let firstTile = (tiles?["TileSpaces"] as? [[String: Any]])?.first
+                let participants = tiles?["TileSpaces"] as? [[String: Any]] ?? []
+                let firstTile = participants.first
                 let pid = (entry["pid"] as? NSNumber ?? firstTile?["pid"] as? NSNumber)?.int32Value
                 let app = pid.flatMap { NSRunningApplication(processIdentifier: $0) }
                 let bundle = app?.bundleIdentifier
@@ -173,7 +190,8 @@ final class Spaces {
                 spaces.append(Space(id: uuid ?? "session:\(native)", nativeID: native,
                                     displayID: identifier, displayName: name, ordinal: ordinal,
                                     name: title, app: app, bundleID: bundle,
-                                    current: current == native, windowID: windowID))
+                                    current: current == native, windowID: windowID,
+                                    fullscreenTileCount: type == 4 ? max(1, participants.count) : nil))
                 ordinal += 1
             }
         }
@@ -191,8 +209,9 @@ final class Spaces {
     }
 
     private func isVisible(_ space: Space) -> Bool {
-        managedDisplays().contains { display in
-            let id = (display["Display Identifier"] as? String ?? "MAIN").uppercased()
+        let primaryID = NSScreen.screens.first.flatMap(displayID)
+        return managedDisplays().contains { display in
+            let id = managedDisplayID(display, primaryID: primaryID)
             return id == space.displayID &&
                 Self.nativeID(display["Current Space"] as? [String: Any] ?? [:]) == space.nativeID
         }
@@ -244,15 +263,19 @@ final class Spaces {
                   frame.width >= 160, frame.height >= 100
             else { continue }
             let memberships = spaceIDs(of: id)
-            let display = screen(overlapping: frame).flatMap(displayID)
+            let screen = screen(overlapping: frame)
+            let display = screen.flatMap(displayID)
             let matching = desktops.filter { memberships.contains($0.nativeID) }
-            let desktop = matching.first(where: { $0.displayID == display && $0.current })
+            let membership = matching.first(where: { $0.displayID == display && $0.current })
                 ?? matching.first(where: { $0.displayID == display }) ?? matching.first
+            let onscreen = (window[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true
+            let onAnotherDisplay = onscreen && display != nil && membership?.displayID != display
+            let desktop = onAnotherDisplay ? desktops.first { $0.displayID == display && $0.current } : membership
             // Some window tabs have a WindowServer window but no independent Space membership.
             guard desktop != nil || (title?.isEmpty == false &&
                   (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue == 1) else { continue }
             let target = AppFocus(app: app, window: nil, spaceID: desktop?.id, windowID: id)
-            let screenName = display.flatMap { screen(for: $0)?.localizedName } ?? ""
+            let screenName = screen?.localizedName ?? ""
             regular.append(Space(id: "window:\(pid):\(id)", nativeID: desktop?.nativeID ?? 0,
                                  displayID: desktop?.displayID ?? display ?? "",
                                  displayName: desktop?.displayName ?? screenName, ordinal: desktop?.ordinal ?? 0,
@@ -566,83 +589,130 @@ final class Spaces {
         return await waitUntilVisible(space, attempts: 4)
     }
 
-    func moveToDisplay(_ id: String, displayID destination: String) async throws -> Space {
+    func moveToDisplay(_ space: Space, displayID destination: String) async throws -> Space {
+        guard hasAccess, space.displayID != destination else { throw SpaceMoveError.unavailable }
+        if space.windowTarget != nil { return try await moveWindow(space, to: destination) }
+        return try await moveSpace(space.id, to: destination)
+    }
+
+    private static func reorderableSpaceID(_ entry: [String: Any]) -> Int? {
+        guard let type = entry["type"] as? Int, type == 0 || type == 4 else { return nil }
+        return nativeID(entry)
+    }
+
+    func missionControlOrder(on displayID: String) -> [Int] {
+        managedDisplay(for: displayID)?.spaces.compactMap(Self.reorderableSpaceID) ?? []
+    }
+
+    func applyMissionControlOrder(_ desired: [Int], startingAt original: [Int], on display: String) async -> Bool {
+        guard hasAccess, let connection, let moveManagedSpace, let monitor = managedDisplay(for: display),
+              Set(desired) == Set(original), desired.count == original.count,
+              monitor.spaces.compactMap(Self.reorderableSpaceID) == original else { return false }
+        let indices = monitor.spaces.indices.filter { Self.reorderableSpaceID(monitor.spaces[$0]) != nil }
+        let active = monitor.currentSpaceID
+        let identifier = monitor.identifier as CFString
+        let client = connection()
+        defer {
+            if let active, let native = UInt64(exactly: active),
+               let live = managedDisplay(for: display), live.currentSpaceID != active,
+               live.spaces.contains(where: { Self.reorderableSpaceID($0) == active }) {
+                selectManagedSpace?(client, identifier, native)
+            }
+        }
+
+        // Fill from each end toward the active Space so it moves only as other Spaces pass it.
+        let destinations: [Int]
+        if let active, let anchor = desired.firstIndex(of: active) {
+            destinations = Array(0..<anchor) + Array(((anchor + 1)..<desired.count).reversed())
+        } else {
+            destinations = Array(desired.indices)
+        }
+
+        var current = original
+        for destination in destinations where current[destination] != desired[destination] {
+            let item = desired[destination]
+            guard let source = current.firstIndex(of: item), let native = UInt64(exactly: item) else { return false }
+            current.remove(at: source)
+            current.insert(item, at: destination)
+            moveManagedSpace(client, native, identifier, UInt64(indices[destination]))
+            for _ in 0..<18 {
+                if missionControlOrder(on: display) == current { break }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            guard missionControlOrder(on: display) == current else { return false }
+        }
+        return current == desired
+    }
+
+    func focusMovedSpace(_ space: Space) async -> Bool {
+        if let focus = space.windowTarget { return await activate(focus) }
+        if !isVisible(space), let connection, let selectManagedSpace,
+           let native = UInt64(exactly: space.nativeID), let display = managedDisplay(for: space.displayID) {
+            selectManagedSpace(connection(), display.identifier as CFString, native)
+            for _ in 0..<8 where !isVisible(space) {
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        return await activate(space.id, allowsMissionControl: false) == nil
+    }
+
+    private func moveWindow(_ space: Space, to destination: String) async throws -> Space {
+        guard let app = space.app, let window = window(for: space, in: app),
+              let position = axPoint(window), let size = axSize(window),
+              let source = displayFrame(space.displayID), let target = displayFrame(destination),
+              let screen = screen(for: destination) else { throw SpaceMoveError.unavailable }
+        let visible = screen.visibleFrame
+        let left = target.minX + visible.minX - screen.frame.minX
+        let top = target.minY + screen.frame.maxY - visible.maxY
+        var proposed = CGPoint(
+            x: left + min(max(0, position.x - source.minX), max(0, visible.width - size.width)),
+            y: top + min(max(0, position.y - source.minY), max(0, visible.height - size.height))
+        )
+        guard let value = AXValueCreate(.cgPoint, &proposed),
+              AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value) == .success else {
+            throw SpaceMoveError.unavailable
+        }
+        for _ in 0..<6 {
+            let layout = snapshot()
+            if let moved = openWindows(in: layout, matching: space.bundleID).first(where: {
+                $0.id == space.id && $0.displayID == destination
+            }) { return moved }
+            try? await Task.sleep(for: .milliseconds(90))
+        }
+        throw SpaceMoveError.unavailable
+    }
+
+    private func moveSpace(_ id: String, to destination: String) async throws -> Space {
         let live = snapshot()
-        guard hasAccess, let space = live.first(where: { $0.id == id }), space.displayID != destination,
-              let sourceFrame = displayFrame(space.displayID), let targetFrame = displayFrame(destination),
-              let launcher = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.exposelauncher")
-        else { throw SpaceMoveError.unavailable }
-        if space.app == nil && space.windowID == nil,
-           live.filter({ $0.displayID == space.displayID && $0.app == nil && $0.windowID == nil }).count < 2 {
+        guard hasAccess, let connection, let moveManagedSpace,
+              let space = live.first(where: { $0.id == id }), space.displayID != destination,
+              let native = UInt64(exactly: space.nativeID) else { throw SpaceMoveError.unavailable }
+        if space.fullscreenTileCount == nil,
+           live.filter({ $0.displayID == space.displayID && $0.fullscreenTileCount == nil }).count < 2 {
             throw SpaceMoveError.lastDesktop
         }
 
-        let openedHere = missionControlDisplays().isEmpty
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = false
-        if openedHere { _ = try? await NSWorkspace.shared.openApplication(at: launcher, configuration: configuration) }
-        let moved = await dragThroughMissionControl(space, from: sourceFrame, to: targetFrame, destination: destination,
-                                                  sourceCount: live.filter { $0.displayID == space.displayID }.count,
-                                                  targetCount: live.filter { $0.displayID == destination }.count)
-        if openedHere && !missionControlDisplays().isEmpty {
-            _ = try? await NSWorkspace.shared.openApplication(at: launcher, configuration: configuration)
-            for _ in 0..<12 {
-                if missionControlDisplays().isEmpty { break }
-                try? await Task.sleep(for: .milliseconds(65))
+        guard let display = managedDisplay(for: destination) else { throw SpaceMoveError.unavailable }
+
+        // Move the existing Space as a unit. Dropping an app on a thumbnail in Mission Control can tile it.
+        moveManagedSpace(connection(), native, display.identifier as CFString, UInt64(display.spaces.count))
+        for _ in 0..<18 {
+            if let moved = snapshot().first(where: { $0.id == space.id && $0.nativeID == space.nativeID &&
+                $0.displayID == destination }) {
+                guard moved.fullscreenTileCount == space.fullscreenTileCount else { throw SpaceMoveError.unavailable }
+                return moved
             }
+            try await Task.sleep(for: .milliseconds(20))
         }
-        guard let moved else { throw SpaceMoveError.unavailable }
-        return moved
+        throw SpaceMoveError.unavailable
     }
 
-    private func dragThroughMissionControl(_ space: Space, from sourceFrame: CGRect, to targetFrame: CGRect,
-                                           destination: String, sourceCount: Int, targetCount: Int) async -> Space? {
-        let pointer = CGEvent(source: nil)?.location
-        var lastPosition: CGPoint?
-        defer {
-            if let pointer, let lastPosition, let current = CGEvent(source: nil)?.location,
-               hypot(current.x - lastPosition.x, current.y - lastPosition.y) < 3 {
-                CGWarpMouseCursorPosition(pointer)
-            }
-        }
-
-        for attempt in 0..<24 {
-            if let from = missionControlStrip(over: sourceFrame), from.tiles.count == sourceCount,
-               from.frame.height > 100,
-               from.tiles.indices.contains(space.ordinal),
-               let origin = tileFrame(from.tiles[space.ordinal], in: from.frame), origin.height > 32,
-               let to = missionControlStrip(over: targetFrame), to.tiles.count == targetCount,
-               to.frame.height > 100,
-               let first = to.tiles.first.flatMap({ tileFrame($0, in: to.frame) }), first.height > 32 {
-                let start = CGPoint(x: origin.midX, y: origin.midY)
-                let second = to.tiles.dropFirst().first.flatMap { tileFrame($0, in: to.frame) }
-                let gap = second.map { (first.maxX + $0.minX) / 2 } ?? (first.maxX + 12)
-                let end = CGPoint(x: min(gap, targetFrame.maxX - 18), y: first.midY)
-                guard sourceFrame.contains(start), targetFrame.contains(end) else {
-                    try? await Task.sleep(for: .milliseconds(85))
-                    continue
-                }
-                lastPosition = end
-                await dragSpace(from: start, to: end, sourceFrame: sourceFrame, targetFrame: targetFrame)
-                for _ in 0..<25 {
-                    if let moved = snapshot().first(where: {
-                        $0.displayID == destination && ($0.id == space.id ||
-                            (space.windowID != nil && $0.windowID == space.windowID && $0.bundleID == space.bundleID))
-                    }) { return moved }
-                    try? await Task.sleep(for: .milliseconds(90))
-                }
-                break
-            }
-            if attempt == 3 || attempt == 10 || attempt == 16 {
-                let frame = attempt == 10 ? targetFrame : sourceFrame
-                let hover = CGPoint(x: frame.midX, y: frame.minY + 16)
-                CGWarpMouseCursorPosition(hover)
-                postMouse(.mouseMoved, at: hover)
-                lastPosition = hover
-            }
-            try? await Task.sleep(for: .milliseconds(85))
-        }
-        return nil
+    private func managedDisplay(for id: String) -> (identifier: String, spaces: [[String: Any]], currentSpaceID: Int?)? {
+        let primary = NSScreen.screens.first.flatMap(displayID)
+        guard let display = managedDisplays().first(where: { managedDisplayID($0, primaryID: primary) == id }),
+              let identifier = display["Display Identifier"] as? String,
+              let spaces = display["Spaces"] as? [[String: Any]] else { return nil }
+        return (identifier, spaces, Self.nativeID(display["Current Space"] as? [String: Any] ?? [:]))
     }
 
     private func displayFrame(_ id: String) -> CGRect? {
@@ -663,55 +733,9 @@ final class Spaces {
         return (frame, tiles)
     }
 
-    private func tileFrame(_ element: AXUIElement, in strip: CGRect) -> CGRect? {
-        guard let reported = bounds(of: element) else { return nil }
-        // Some WindowManager releases report the thumbnail center as its AX position.
-        if reported.maxY > strip.maxY + 2 {
-            return reported.offsetBy(dx: -reported.width / 2, dy: -reported.height / 2)
-        }
-        return reported
-    }
-
     private func bounds(of element: AXUIElement) -> CGRect? {
         guard let origin = axPoint(element), let size = axSize(element) else { return nil }
         return CGRect(origin: origin, size: size)
-    }
-
-    private func postMouse(_ type: CGEventType, at point: CGPoint) {
-        let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
-        event?.setIntegerValueField(.eventSourceUserData, value: Self.navigationEventTag)
-        if type != .mouseMoved { event?.setIntegerValueField(.mouseEventClickState, value: 1) }
-        event?.post(tap: .cghidEventTap)
-    }
-
-    private func dragSpace(from start: CGPoint, to end: CGPoint, sourceFrame: CGRect, targetFrame: CGRect) async {
-        postMouse(.mouseMoved, at: start)
-        try? await Task.sleep(for: .milliseconds(85))
-        postMouse(.leftMouseDown, at: start)
-        defer { postMouse(.leftMouseUp, at: end) }
-        try? await Task.sleep(for: .milliseconds(85))
-        var path = [start]
-        let top = max(sourceFrame.minY, targetFrame.minY), bottom = min(sourceFrame.maxY, targetFrame.maxY)
-        let left = max(sourceFrame.minX, targetFrame.minX), right = min(sourceFrame.maxX, targetFrame.maxX)
-        // Cross at the shared edge when the monitors' top edges do not line up.
-        if bottom > top && right <= left {
-            let y = min(max(start.y, top + 1), bottom - 1)
-            path += [CGPoint(x: start.x, y: y), CGPoint(x: end.x, y: y)]
-        } else if right > left && bottom <= top {
-            let x = min(max(start.x, left + 1), right - 1)
-            path += [CGPoint(x: x, y: start.y), CGPoint(x: x, y: end.y)]
-        }
-        path.append(end)
-        for (start, end) in zip(path, path.dropFirst()) where start != end {
-            for step in 1...10 {
-                let fraction = CGFloat(step) / 10
-                let point = CGPoint(x: start.x + (end.x - start.x) * fraction,
-                                    y: start.y + (end.y - start.y) * fraction)
-                postMouse(.leftMouseDragged, at: point)
-                try? await Task.sleep(for: .milliseconds(24))
-            }
-        }
-        try? await Task.sleep(for: .milliseconds(600))
     }
 
     private func missionControlDisplays() -> [AXUIElement] {

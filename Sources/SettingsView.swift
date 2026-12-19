@@ -47,6 +47,7 @@ struct SettingsView: View {
     let requestKeyboardAccess: () -> Void
     let updateGestures: () -> Void
     let updateThumbnails: () -> Void
+    var updateDisplayLayout: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 0) {
@@ -92,6 +93,10 @@ struct SettingsView: View {
                     Text(error).font(.callout).foregroundStyle(.secondary)
                 }
                 Toggle("Show display names on cards", isOn: $board.showsDisplayNames)
+                Toggle("Use a separate grid on each display", isOn: $board.separateDisplays)
+                    .onChange(of: board.separateDisplays) { updateDisplayLayout() }
+                Toggle("Expand the board to fill the display", isOn: $board.fillsDisplay)
+                Toggle("Blur the background behind the board", isOn: $board.blurBackground)
                 Toggle("Show Space thumbnails", isOn: $board.thumbnailsEnabled)
                     .onChange(of: board.thumbnailsEnabled) { updateThumbnails() }
                 if board.thumbnailsEnabled && !previews.authorized {
@@ -121,6 +126,10 @@ struct SettingsView: View {
                 }))
                 Toggle("Use ⌃Tab to switch recent apps", isOn: $board.controlTabEnabled)
                 Toggle("Enable per-Space shortcuts", isOn: $board.spaceShortcutsEnabled)
+                Toggle("Show shortcut hints while holding modifiers", isOn: $board.shortcutHintsEnabled)
+                    .disabled(!board.spaceShortcutsEnabled)
+            } footer: {
+                Text("Starting modifiers come from your saved Space shortcuts.")
             }
             Section {
                 Toggle("Enable the board shortcut", isOn: $board.boardShortcutEnabled)

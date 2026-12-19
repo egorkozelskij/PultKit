@@ -4,7 +4,7 @@ import Foundation
 import IOKit
 import Synchronization
 
-enum SwipeDirection: Sendable {
+enum SwipeDirection: Sendable, Equatable {
     case up, down
 }
 
@@ -14,28 +14,33 @@ struct SwipeContact: Sendable {
     let y: Float
 }
 
+enum SwipeEvent: Sendable, Equatable {
+    case progress(SwipeDirection, Float)
+    case ended(SwipeDirection, completed: Bool)
+}
+
 struct FourFingerSwipe {
     private var start: [Int32: SwipeContact] = [:]
-    private var timestamp: Double = 0
     private var finished = false
+    private var verticalTravel: Float = 0
+    private var lastProgress: Float?
+    private var lastUpdate: Double = 0
     private(set) var verticalDirection: SwipeDirection?
 
-    mutating func update(_ contacts: [SwipeContact], at time: Double) -> SwipeDirection? {
-        guard contacts.count == 4 else {
-            verticalDirection = nil
-            if contacts.count < 3 { self = FourFingerSwipe() }
-            return nil
-        }
+    mutating func end(cancelled: Bool = false) -> SwipeEvent? {
+        guard let direction = verticalDirection else { return nil }
+        verticalDirection = nil
+        finished = true
+        // The release threshold preserves quick swipes even when they lift before full opacity.
+        return .ended(direction, completed: !cancelled && verticalTravel >= 0.075)
+    }
+
+    mutating func update(_ contacts: [SwipeContact], at time: Double) -> SwipeEvent? {
+        guard contacts.count == 4 else { return end(cancelled: contacts.count > 4) }
         guard !finished else { return nil }
         if start.isEmpty || !contacts.allSatisfy({ start[$0.id] != nil }) {
-            verticalDirection = nil
+            if let event = end(cancelled: true) { return event }
             start = Dictionary(contacts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            timestamp = time
-            return nil
-        }
-        if time - timestamp > 0.65 {
-            verticalDirection = nil
-            finished = true
             return nil
         }
 
@@ -54,26 +59,31 @@ struct FourFingerSwipe {
         x /= 4
         y /= 4
         if x > 0.14 && x > abs(y) {
-            verticalDirection = nil
             finished = true
-            return nil
+            return end(cancelled: true)
         }
-        let alignedTravel = y > 0 ? smallestY : -largestY
-        guard abs(y) >= 0.025, abs(y) > x * 1.6, alignedTravel >= 0.012 else {
-            verticalDirection = nil
-            return nil
+        if verticalDirection == nil {
+            let alignedTravel = y > 0 ? smallestY : -largestY
+            guard abs(y) >= 0.025, abs(y) > x * 1.6, alignedTravel >= 0.012 else { return nil }
+            verticalDirection = y > 0 ? .up : .down
         }
-        verticalDirection = y > 0 ? .up : .down
-        guard abs(y) >= 0.075, alignedTravel >= 0.04 else { return nil }
-        finished = true
-        return verticalDirection
+        guard let direction = verticalDirection else { return nil }
+        verticalTravel = direction == .up ? y : -y
+        let progress = min(1, max(0, (verticalTravel - 0.02) / 0.16))
+        if let lastProgress {
+            guard abs(progress - lastProgress) >= 0.01 || ((progress == 1 || progress == 0) && progress != lastProgress),
+                  time - lastUpdate >= 1.0 / 90 else { return nil }
+        }
+        lastUpdate = time
+        lastProgress = progress
+        return .progress(direction, progress)
     }
 }
 
 private typealias FrameCallback = @convention(c) (UnsafeRawPointer?, UnsafeRawPointer?, Int32, Double, Int32) -> Int32
 
 private struct TrackpadFrames: Sendable {
-    var onSwipe: (@Sendable (SwipeDirection) -> Void)?
+    var onSwipe: (@Sendable (UInt, SwipeEvent) -> Void)?
     var devices: [UInt: FourFingerSwipe] = [:]
     var verticalGestures: [UInt: (SwipeDirection, ContinuousClock.Instant)] = [:]
 }
@@ -83,12 +93,12 @@ private let trackpadFrames = Mutex(TrackpadFrames())
 private let receiveTrackpadFrame: FrameCallback = { device, data, count, time, _ in
     guard let device, (0...16).contains(count) else { return 0 }
     let deviceID = UInt(bitPattern: device)
-    let event = trackpadFrames.withLock { state -> (SwipeDirection, @Sendable (SwipeDirection) -> Void)? in
+    let event = trackpadFrames.withLock { state -> (SwipeEvent, @Sendable (UInt, SwipeEvent) -> Void)? in
         guard let onSwipe = state.onSwipe else { return nil }
         if count < 3 {
-            state.devices.removeValue(forKey: deviceID)
+            var recognizer = state.devices.removeValue(forKey: deviceID)
             state.verticalGestures.removeValue(forKey: deviceID)
-            return nil
+            return recognizer?.end().map { ($0, onSwipe) }
         }
         var contacts: [SwipeContact] = []
         if let data {
@@ -103,11 +113,17 @@ private let receiveTrackpadFrame: FrameCallback = { device, data, count, time, _
                 contacts.append(SwipeContact(id: contact.load(fromByteOffset: 16, as: Int32.self), x: x, y: y))
             }
         }
-        let swipe = state.devices[deviceID, default: FourFingerSwipe()].update(contacts, at: time)
+        let swipe: SwipeEvent?
+        if contacts.count < 3 {
+            var recognizer = state.devices.removeValue(forKey: deviceID)
+            swipe = recognizer?.end()
+        } else {
+            swipe = state.devices[deviceID, default: FourFingerSwipe()].update(contacts, at: time)
+        }
         state.verticalGestures[deviceID] = state.devices[deviceID]?.verticalDirection.map { ($0, .now) }
         return swipe.map { ($0, onSwipe) }
     }
-    if let (direction, onSwipe) = event { onSwipe(direction) }
+    if let (swipe, onSwipe) = event { onSwipe(deviceID, swipe) }
     return 0
 }
 
@@ -153,7 +169,7 @@ final class TrackpadSwipe {
         stopDevice = unsafeBitCast(end, to: ChangeDeviceState.self)
     }
 
-    func start(onSwipe: @escaping @Sendable (SwipeDirection) -> Void, onAvailability: @escaping (Bool) -> Void) {
+    func start(onSwipe: @escaping @Sendable (UInt, SwipeEvent) -> Void, onAvailability: @escaping (Bool) -> Void) {
         if self.onAvailability == nil {
             self.onAvailability = onAvailability
             trackpadFrames.withLock { $0.onSwipe = onSwipe }
@@ -218,10 +234,13 @@ final class TrackpadSwipe {
         unregister(device.pointer, receiveTrackpadFrame)
         stopDevice(device.pointer, 0)
         let deviceID = UInt(bitPattern: device.pointer)
-        trackpadFrames.withLock {
-            $0.devices[deviceID] = nil
-            $0.verticalGestures[deviceID] = nil
+        let cancelled = trackpadFrames.withLock { state -> (SwipeEvent, @Sendable (UInt, SwipeEvent) -> Void)? in
+            var recognizer = state.devices.removeValue(forKey: deviceID)
+            state.verticalGestures[deviceID] = nil
+            guard let event = recognizer?.end(cancelled: true), let onSwipe = state.onSwipe else { return nil }
+            return (event, onSwipe)
         }
+        if let (event, onSwipe) = cancelled { onSwipe(deviceID, event) }
     }
 
     private func observeConnections() {

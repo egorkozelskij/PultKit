@@ -18,6 +18,8 @@ mkdir -p "$app/Contents/MacOS" "$resources" "$(dirname "$destination")"
 cp "$project/Info.plist" "$app/Contents/Info.plist"
 cp "$project/LICENSE" "$resources/License.txt"
 cp -R "$project"/Resources/*.lproj "$resources/"
+# Fall back to the same Simplified Chinese catalog for Traditional Chinese preferences.
+cp -R "$resources/zh-Hans.lproj" "$resources/zh-Hant.lproj"
 if [[ -n "${SPACEBOARD_SUPPORT_URL:-}" ]]; then
     support_url_pattern='^https://(app\.)?lava\.top/[a-zA-Z0-9._~%/-]+([?][a-zA-Z0-9._~%&=+-]+)?$'
     if [[ ! "$SPACEBOARD_SUPPORT_URL" =~ $support_url_pattern ]]; then

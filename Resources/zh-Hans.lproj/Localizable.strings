@@ -20,7 +20,7 @@
 "Enable ⌘Tab" = "启用 ⌘Tab";
 "Allow keyboard shortcuts" = "允许全局快捷键";
 "Row %d, column %d" = "第 %d 行，第 %d 列";
-"Press a shortcut for “%@”" = "请按下要为「%@」设置的快捷键";
+"Press a shortcut for “%@” or Esc to unpin." = "请按下要为「%@」设置的快捷键，或按 Esc 取消固定。";
 "The saved layout could not be read. The original file was kept." = "无法读取已保存的布局，原文件已保留。";
 "Include ⌘, ⌥ or ⌃ in the shortcut." = "快捷键必须包含 ⌘、⌥ 或 ⌃。";
 "This shortcut is reserved for opening the board." = "此快捷键已用于打开面板。";
@@ -59,8 +59,17 @@
 "Shortcuts" = "快捷键";
 "Trackpad" = "触控板";
 "Show display names on cards" = "在卡片上显示显示器名称";
+"Use a separate grid on each display" = "每台显示器使用独立网格";
+"Expand the board to fill the display" = "让面板铺满显示器";
+"Blur the background behind the board" = "模糊面板背后的背景";
+"Spaceboard background" = "Spaceboard 背景";
+"Choose an empty cell on the destination display." = "请在目标显示器上选择一个空白单元格。";
+"The Space was moved. Click its card to focus it." = "空间已移动。点击对应卡片将焦点移到该空间。";
 "Allow Spaceboard in Login Items" = "在登录项中允许 Spaceboard";
 "Enable per-Space shortcuts" = "启用空间专属快捷键";
+"Show shortcut hints while holding modifiers" = "按住修饰键时显示快捷键提示";
+"Starting modifiers come from your saved Space shortcuts." = "起始修饰键根据已保存的空间快捷键自动确定。";
+"Space shortcuts" = "空间快捷键";
 "Press a shortcut…" = "按下快捷键…";
 "Record the board shortcut" = "录入打开面板的快捷键";
 "Reset" = "重置";
@@ -72,6 +81,7 @@
 "Allow screen recording for thumbnails" = "允许录制屏幕以生成缩略图";
 "Move to display" = "移到显示器";
 "Drop on the grid to pin or move a card." = "将卡片拖到网格中即可固定或移动。";
+"Drop on the open apps strip to unpin." = "将卡片拖到下方列表即可取消固定。";
 "Zoom out" = "缩小";
 "Zoom in" = "放大";
 "Reset grid zoom" = "重置网格缩放";
@@ -83,7 +93,7 @@
 "Enable the board shortcut" = "启用打开面板的快捷键";
 "Could not switch directly. Click the card to try with Mission Control." = "无法直接切换。请点击卡片，通过调度中心切换。";
 "Open apps and desktops" = "已打开的应用和桌面";
-"No open apps or desktops" = "没有已打开的应用或桌面";
+"No unpinned apps or desktops" = "没有未固定的应用或桌面";
 "Collapsed" = "已折叠";
 "Expanded" = "已展开";
 "Drag pinned cards to rearrange them." = "拖动固定的卡片即可调整位置。";
@@ -93,3 +103,13 @@
 "Window %d" = "窗口 %d";
 "Choose a cell for “%@”" = "为“%@”选择单元格";
 "Select an app or desktop below, then choose a cell. Drag pinned cards to rearrange them." = "在下方选择应用或桌面，再选择单元格。拖动固定的卡片即可调整位置。";
+
+"Apply order in Mission Control" = "将顺序应用到调度中心";
+"Reorders the Spaces on this display to match the grid." = "按网格顺序排列此显示器上的空间。";
+"Turn off automatic Space rearrangement in Desktop & Dock first." = "请先在“桌面与程序坞”中关闭自动重新排列空间。";
+"Pin at least two different Spaces on this display." = "请在此显示器上固定至少两个不同的空间。";
+"Mission Control already matches this grid." = "调度中心的顺序已与此网格一致。";
+"Mission Control order applied." = "已更新调度中心的顺序。";
+"macOS did not confirm the requested Space order." = "macOS 未确认新的空间顺序。";
+
+"%@ → Press the second shortcut, or wait to save." = "%@ → 按第二组快捷键，或等待保存。";

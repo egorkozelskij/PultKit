@@ -20,7 +20,7 @@
 "Enable ⌘Tab" = "Включить ⌘Tab";
 "Allow keyboard shortcuts" = "Разрешить горячие клавиши";
 "Row %d, column %d" = "Строка %d, столбец %d";
-"Press a shortcut for “%@”" = "Нажмите сочетание для «%@»";
+"Press a shortcut for “%@” or Esc to unpin." = "Нажмите сочетание для «%@» или Esc, чтобы убрать карточку из сетки.";
 "The saved layout could not be read. The original file was kept." = "Не удалось прочитать раскладку. Исходный файл сохранён.";
 "Include ⌘, ⌥ or ⌃ in the shortcut." = "Добавьте ⌘, ⌥ или ⌃ к сочетанию.";
 "This shortcut is reserved for opening the board." = "Это сочетание открывает саму палитру.";
@@ -59,8 +59,17 @@
 "Shortcuts" = "Сочетания клавиш";
 "Trackpad" = "Трекпад";
 "Show display names on cards" = "Показывать мониторы на карточках";
+"Use a separate grid on each display" = "Отдельная сетка для каждого монитора";
+"Expand the board to fill the display" = "Разворачивать панель на весь монитор";
+"Blur the background behind the board" = "Размывать фон за сеткой";
+"Spaceboard background" = "Фон Spaceboard";
+"Choose an empty cell on the destination display." = "Выберите свободную ячейку на другом мониторе.";
+"The Space was moved. Click its card to focus it." = "Space перемещён. Нажмите на карточку, чтобы перевести на него фокус.";
 "Allow Spaceboard in Login Items" = "Разрешить Spaceboard в объектах входа";
 "Enable per-Space shortcuts" = "Использовать сочетания для отдельных Spaces";
+"Show shortcut hints while holding modifiers" = "Показывать подсказки при удержании модификаторов";
+"Starting modifiers come from your saved Space shortcuts." = "Модификаторы определяются по сохранённым сочетаниям для Spaces.";
+"Space shortcuts" = "Сочетания для Spaces";
 "Press a shortcut…" = "Нажмите сочетание…";
 "Record the board shortcut" = "Записать сочетание для палитры";
 "Reset" = "Сбросить";
@@ -72,6 +81,7 @@
 "Allow screen recording for thumbnails" = "Разрешить запись экрана для миниатюр";
 "Move to display" = "Переместить на монитор";
 "Drop on the grid to pin or move a card." = "Отпустите карточку в сетке, чтобы закрепить или переместить её.";
+"Drop on the open apps strip to unpin." = "Перетащите карточку в нижнюю ленту, чтобы открепить её.";
 "Zoom out" = "Уменьшить масштаб";
 "Zoom in" = "Увеличить масштаб";
 "Reset grid zoom" = "Вернуть масштаб 100%";
@@ -83,7 +93,7 @@
 "Enable the board shortcut" = "Использовать сочетание для палитры";
 "Could not switch directly. Click the card to try with Mission Control." = "Прямой переход не сработал. Нажмите на карточку, чтобы переключиться через Mission Control.";
 "Open apps and desktops" = "Открытые приложения и столы";
-"No open apps or desktops" = "Нет открытых приложений и столов";
+"No unpinned apps or desktops" = "Нет незакреплённых приложений и столов";
 "Collapsed" = "Свёрнуто";
 "Expanded" = "Развёрнуто";
 "Drag pinned cards to rearrange them." = "Закреплённые карточки можно перетаскивать.";
@@ -93,3 +103,13 @@
 "Window %d" = "Окно %d";
 "Choose a cell for “%@”" = "Выберите ячейку для «%@»";
 "Select an app or desktop below, then choose a cell. Drag pinned cards to rearrange them." = "Выберите приложение или стол внизу, затем ячейку. Закреплённые карточки можно перетаскивать.";
+
+"Apply order in Mission Control" = "Применить порядок в Mission Control";
+"Reorders the Spaces on this display to match the grid." = "Применяет порядок сетки к Spaces этого монитора.";
+"Turn off automatic Space rearrangement in Desktop & Dock first." = "Сначала отключите автоматическую перестановку Spaces в настройках «Рабочий стол и Dock».";
+"Pin at least two different Spaces on this display." = "Закрепите хотя бы два разных Space на этом мониторе.";
+"Mission Control already matches this grid." = "Порядок в Mission Control уже совпадает с сеткой.";
+"Mission Control order applied." = "Порядок в Mission Control обновлён.";
+"macOS did not confirm the requested Space order." = "macOS не подтвердила новый порядок Spaces.";
+
+"%@ → Press the second shortcut, or wait to save." = "%@ → Нажмите второе сочетание или подождите для сохранения.";

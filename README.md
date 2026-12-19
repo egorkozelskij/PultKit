@@ -10,7 +10,7 @@
 
 [Build and install](#install) · [Keyboard and gestures](#use-the-board) · [Support](#settings-and-support)
 
-Spaceboard puts macOS desktops and full-screen windows on one two-dimensional board. The layout is shared across displays, so a Space keeps its place on the board when it moves to another monitor. Open the board with a four-finger swipe, the keyboard, or the menu bar.
+Spaceboard puts macOS desktops and full-screen windows on one two-dimensional board. Choose a shared grid or a separate layout for each display. Open the board with a four-finger swipe, the keyboard, or the menu bar.
 
 ![Spaceboard grid with example workspaces across a built-in and an external display](docs/images/board.webp)
 
@@ -79,15 +79,25 @@ Choose the app’s language in **System Settings → General → Language & Regi
 
 ### Pin and arrange your workspaces
 
-1. On a fresh install, the grid starts empty. Drag an app or desktop from **Open apps and desktops** into any empty cell. The strip scrolls horizontally. Click its heading to collapse it to one line. Spaceboard remembers that choice.
+1. On a fresh install, the grid starts empty. Drag an app or desktop from **Open apps and desktops** into any empty cell. The strip scrolls horizontally. Click its heading to collapse it to one line. Spaceboard remembers that choice. The strip shows only items that are not pinned to this grid. Drag a pinned card back onto the strip or its collapsed heading to free the cell.
 2. Drag a pinned card to rearrange it at any time. To assign a shortcut, click the sliders icon, select a pinned card, then press a combination with Command, Option, or Control. Click **Done** when finished.
 3. Shortcuts appear at the top right of a card. The number under an app icon counts its open windows. Right-click the card and choose **Windows** to pick one. A dimmed icon and red dot mark a pinned app without an open window. Its cell and shortcut are kept.
 
 ![Edit Layout at 100%, with visible empty cells, the Done button, and the horizontal strip of open apps and desktops](docs/images/board-edit.webp)
 
+To record a two-step shortcut, press both combinations within 800 ms of each other. Several cards can share the first step, for example `⌘⇧1 → ⌘⇧2` and `⌘⇧1 → ⌘⇧3`. To save a single shortcut, wait or press Return. Press Esc after selecting a card, before entering a shortcut, to unpin it.
+
+Shortcut hints are enabled by default. Hold the starting modifiers to see cards with matching shortcuts. The first key narrows the list, and the second opens the assigned Space. If the first step also has its own shortcut, release the modifiers and wait 800 ms to open it. Turn off **Show shortcut hints while holding modifiers** in **Settings → Shortcuts** to open the single-step Space immediately while still allowing 800 ms for the second step.
+
+### Apply the grid order in Mission Control
+
+In Edit Layout, click **Apply order in Mission Control** on the display you want to arrange. Spaceboard applies the pinned order from left to right, row by row. Multiple apps on one desktop count as one Space. Unpinned Spaces keep their positions. Turn off **Automatically rearrange Spaces based on most recent use** in **System Settings → Desktop & Dock** to keep this order.
+
 ### Change the grid zoom
 
 Click **−** or **+** at the bottom right, or pinch with two fingers over the grid. The six steps are **35%, 50%, 70%, 100%, 125%, and 150%**. The smaller steps fit more columns on screen. Larger steps give thumbnails more room. Click the percentage to return to **100%**.
+
+In **Settings → General**, turn on **Expand the board to fill the display** to fit more cards at the same zoom. The compact panel is the default.
 
 **50% · Compact cards with thumbnails off**
 
@@ -99,7 +109,7 @@ Click **−** or **+** at the bottom right, or pinch with two fingers over the g
 
 ### Open and close the board with four-finger swipes
 
-In **Settings → Trackpad**, enable **Use four-finger trackpad swipes**. Swipe up to open the board and down to close it. With Control your Mac allowed, Spaceboard filters scroll events for the four-finger gesture. Two-finger scrolling and mouse-wheel scrolling still work. If macOS also handles either gesture, turn off that system gesture in **System Settings → Trackpad → More Gestures**.
+In **Settings → Trackpad**, enable **Use four-finger trackpad swipes**. Swipe up to reveal the board and its blurred background, or down to dismiss them. The opacity follows the gesture. With Control your Mac allowed, Spaceboard filters scroll events for the four-finger gesture. Two-finger scrolling and mouse-wheel scrolling still work. If macOS also handles either gesture, turn off that system gesture in **System Settings → Trackpad → More Gestures**.
 
 ### Space thumbnails
 
@@ -107,9 +117,19 @@ Enable **Show Space thumbnails** in **Settings → General** and grant screen re
 
 ### Multiple displays
 
-The board holds one set of coordinates, independent of display. To show where each Space currently lives, enable **Show display names on cards** in **Settings → General**. For predictable native switching with two monitors, enable **Displays have separate Spaces** in macOS Mission Control settings.
+Spaceboard uses a shared grid by default. To arrange each monitor independently, enable **Settings → General → Use a separate grid on each display**. The first time you enable it, Spaceboard sorts existing pins by their current display. Pins it cannot associate with an open Space go on the primary display. The shared and per-display layouts are saved separately.
 
-To move a Space, drag its card out of the board onto the destination display or right-click it and choose **Move to display**. Spaceboard briefly uses Mission Control to complete the transfer. Each display must keep at least one regular desktop.
+With separate grids, a four-finger swipe up opens a panel on each connected monitor. Each panel shows its own pins, open apps, desktops, zoom, and strip state. Each app has one card across the connected displays. Use the card’s **Windows** menu to reach its other windows. If two displays use the same shortcut for different apps, Spaceboard tries the focused display first, then the others.
+
+The **Open apps and desktops** strip stays visible on each panel, even when it is empty or collapsed. Drag a card onto a free cell on another monitor to move the window or desktop and transfer its pin. Its shortcut follows if the destination grid has no conflicting assignment. Drop it on the target strip to move it without pinning. A preview follows the pointer, and a blue outline marks the target display. Spaceboard focuses the transferred window and keeps the panels open for further moves.
+
+**Blur the background behind the board** in **Settings → General** controls the background on the displays where the board is open.
+
+Disconnecting a monitor keeps its layout. macOS relocates its windows to the remaining displays, where Spaceboard lists them according to their current location. When the monitor returns, Spaceboard tries to move back the same pinned windows and Spaces that it saw on the display before disconnection. A successful manual cross-display move takes priority over that automatic return. Spaceboard moves a full-screen Space as a unit and preserves its full-screen layout.
+
+To show where each Space currently lives, enable **Show display names on cards** in **Settings → General**. For predictable native switching with two monitors, enable **Displays have separate Spaces** in macOS Mission Control settings.
+
+To move a Space, drag its card out of the board onto the destination display or right-click it and choose **Move to display**. Spaceboard transfers the Space directly and focuses it on the target display. Each display must keep at least one regular desktop.
 
 An app shortcut prefers its remembered window and can reconnect to another window of the same app after a restart. Keyboard shortcuts switch without opening Mission Control. On macOS 27, Spaceboard can use native horizontal swipes on the display under the pointer. The system’s Control+arrow shortcut can also move to an adjacent Space. If a keyboard switch fails, click the card to allow Mission Control to select the target. Spaceboard verifies the visible Space and focused window. A macOS update can change the system interfaces used for switching.
 
@@ -125,7 +145,7 @@ Open **Settings** from the grid icon in the menu bar, the gear in the palette, o
 
 ![Spaceboard Support tab](docs/images/support.png)
 
-Your layout is stored in `~/Library/Application Support/Spaceboard/board.json`. When upgrading from an earlier Spaceboard layout, Spaceboard backs up the old layout, preserves assigned shortcuts, and consolidates extra automatically added windows into one app entry.
+Spaceboard stores the shared grid in `~/Library/Application Support/Spaceboard/board.json` and the per-display grids in `display-layouts.json` in the same folder. When upgrading from an earlier Spaceboard layout, Spaceboard backs up the old layout, preserves assigned shortcuts, and consolidates extra automatically added windows into one app entry.
 
 ## Release packaging
 
