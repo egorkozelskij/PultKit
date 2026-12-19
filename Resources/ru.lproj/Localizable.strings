@@ -32,7 +32,7 @@
 "Allow Spaceboard to control your Mac in Privacy & Security." = "Разрешите Spaceboard управление Mac в настройках конфиденциальности.";
 "This Space is currently unavailable." = "Этот Space сейчас недоступен.";
 "macOS did not confirm the switch to “%@”. Try again." = "macOS не подтвердила переход к «%@». Попробуйте ещё раз.";
-"Open board" = "Открыть палитру";
+"Open board" = "Открыть сетку";
 "Use ⌘Tab for Spaces" = "Переключать Spaces через ⌘Tab";
 "Use ⌃Tab to switch recent apps" = "Переключать последние приложения через ⌃Tab";
 "Control your Mac" = "Управление Mac";
@@ -71,7 +71,10 @@
 "Show Space thumbnails" = "Показывать миниатюры Spaces";
 "Allow screen recording for thumbnails" = "Разрешить запись экрана для миниатюр";
 "Move to display" = "Переместить на монитор";
-"Drop on another display to move the Space." = "Перетащите карточку на другой монитор для переноса Space.";
+"Drop on the grid to pin or move a card." = "Отпустите карточку в сетке, чтобы закрепить или переместить её.";
+"Zoom out" = "Уменьшить масштаб";
+"Zoom in" = "Увеличить масштаб";
+"Reset grid zoom" = "Вернуть масштаб 100%";
 "macOS did not move this Space to the selected display." = "macOS не перенесла этот Space на выбранный монитор.";
 "Each display needs at least one desktop." = "На каждом мониторе должен остаться хотя бы один рабочий стол.";
 "Four-finger swipe up" = "Свайп четырьмя пальцами вверх";
@@ -81,9 +84,12 @@
 "Could not switch directly. Click the card to try with Mission Control." = "Прямой переход не сработал. Нажмите на карточку, чтобы переключиться через Mission Control.";
 "Open apps and desktops" = "Открытые приложения и столы";
 "No open apps or desktops" = "Нет открытых приложений и столов";
+"Collapsed" = "Свёрнуто";
+"Expanded" = "Развёрнуто";
+"Drag pinned cards to rearrange them." = "Закреплённые карточки можно перетаскивать.";
 "No open window" = "Нет открытого окна";
 "Remove from grid" = "Убрать из сетки";
 "Windows" = "Окна";
 "Window %d" = "Окно %d";
 "Choose a cell for “%@”" = "Выберите ячейку для «%@»";
-"Select an app on the right, then choose a cell. Drag pinned cards to rearrange them." = "Выберите приложение справа, затем ячейку. Закреплённые карточки можно перетаскивать.";
+"Select an app or desktop below, then choose a cell. Drag pinned cards to rearrange them." = "Выберите приложение или стол внизу, затем ячейку. Закреплённые карточки можно перетаскивать.";

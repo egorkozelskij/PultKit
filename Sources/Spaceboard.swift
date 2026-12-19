@@ -36,7 +36,13 @@ final class SettingsWindow: NSWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        captureBoardShortcut(event) || super.performKeyEquivalent(with: event)
+        if captureBoardShortcut(event) { return true }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == .command, event.charactersIgnoringModifiers == "m" {
+            performMiniaturize(nil)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     func captureBoardShortcut(_ event: NSEvent) -> Bool {
@@ -132,7 +138,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
             if SMAppService.mainApp.status == .notRegistered { setLogin(true) }
         }
         refreshLogin()
-        updateMenu()
+        configureStatusMenu()
         workspaceObservers = [NSWorkspace.didActivateApplicationNotification,
                               NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification].map { name in
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) {
@@ -307,15 +313,10 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         waitForKeyboardPermission()
     }
 
-    @objc private func toggleKeyboard() {
-        setKeyboard(!board.keyboardEnabled)
-    }
-
     private func setKeyboard(_ enabled: Bool) {
         board.keyboardEnabled = enabled
         if enabled { requestKeyboardAccess() }
         else if commandSession { hide() }
-        updateMenu()
     }
 
     private func requestKeyboardAccess() {
@@ -350,7 +351,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         hide()
         if settingsWindow == nil {
             let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 430),
-                                        styleMask: [.titled, .closable, .resizable],
+                                        styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                         backing: .buffered, defer: false)
             window.title = localized("Spaceboard Settings")
             window.board = board
@@ -374,25 +375,25 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
             settingsWindow = window
         }
         NSApp.activate()
+        if settingsWindow?.isMiniaturized == true { settingsWindow?.deminiaturize(nil) }
         settingsWindow?.makeKeyAndOrderFront(nil)
         settingsWindow?.refreshSettings?()
     }
 
-    private func updateMenu() {
+    private func configureStatusMenu() {
         let menu = NSMenu()
         let show = NSMenuItem(title: localized("Open board"), action: #selector(openPalette), keyEquivalent: "")
-        let keyboard = NSMenuItem(title: localized("Use ⌘Tab for Spaces"),
-                                  action: #selector(toggleKeyboard), keyEquivalent: "")
-        keyboard.state = board.keyboardEnabled ? .on : .off
         let settings = NSMenuItem(title: localized("Settings…"), action: #selector(openSettings), keyEquivalent: ",")
-        for item in [show, settings, keyboard] {
-            item.target = self
+        let quit = NSMenuItem(title: localized("Quit Spaceboard"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        show.target = self
+        settings.target = self
+        quit.target = NSApp
+        for (item, symbol) in [(show, "square.grid.3x3"), (settings, "gearshape"),
+                               (quit, "rectangle.portrait.and.arrow.right")] {
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.image?.isTemplate = true
             menu.addItem(item)
         }
-        menu.addItem(.separator())
-        let quit = menu.addItem(withTitle: localized("Quit Spaceboard"),
-                                action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        quit.target = NSApp
         statusItem?.menu = menu
     }
 
@@ -427,6 +428,9 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
                 close: { [weak self] in self?.hide() },
                 enableKeyboard: { [weak self] in self?.setKeyboard(true) },
                 openSettings: { [weak self] in self?.openSettings() },
+                updatePanelLayout: { [weak self] refreshPreviews in
+                    self?.updatePanelLayout(refreshPreviews: refreshPreviews)
+                },
                 moveToDisplay: { [weak self] id, display in self?.moveToDisplay(id, display: display) },
                 droppedOutsideBoard: { [weak self] id in self?.droppedOutsideBoard(id) }
             ))
@@ -455,17 +459,30 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
 
         let pointer = NSEvent.mouseLocation
         let display = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main
-        if let display {
-            let frame = display.visibleFrame
-            let width = min(frame.width - 32, 1040)
-            let height = min(frame.height - 44, max(430, min(780, CGFloat(board.visibleRows * (board.cardHeight + 10) + 148))))
-            palette?.setFrame(NSRect(x: frame.midX - width / 2, y: frame.midY - height / 2,
-                                     width: width, height: height), display: true)
-        }
+        if let display { resizePalette(on: display) }
         palette?.makeKeyAndOrderFront(nil)
         palette?.orderFrontRegardless()
         startOutsideClickMonitoring()
         refreshThumbnails(includesHiddenWindows: true)
+    }
+
+    private func updatePanelLayout(refreshPreviews: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let palette = self.palette, palette.isVisible, let screen = palette.screen else { return }
+            self.resizePalette(on: screen)
+            if refreshPreviews { self.refreshThumbnails(includesHiddenWindows: true) }
+        }
+    }
+
+    private func resizePalette(on screen: NSScreen) {
+        let frame = screen.visibleFrame
+        let width = min(frame.width - 32, 1040)
+        let hasStrip = board.editing || !board.openCards.isEmpty
+        let stripHeight: CGFloat = hasStrip ? (board.openCardsCollapsed ? 32 : board.cardHeight + 58) : 0
+        let desiredHeight = CGFloat(board.rows) * (board.cardHeight + board.gridSpacing) + 128 + stripHeight
+        let height = min(frame.height - 44, max(430, min(780, desiredHeight)))
+        palette?.setFrame(NSRect(x: frame.midX - width / 2, y: frame.midY - height / 2,
+                                 width: width, height: height), display: true)
     }
 
     private func startOutsideClickMonitoring() {
@@ -573,8 +590,6 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
             } else {
                 failure = await board.system.activate(destinationID, allowsMissionControl: allowsMissionControl)
             }
-            // AppKit and Mission Control can complete on different run-loop turns.
-            // A late verification must not bring the dismissed board back.
             hide()
             switchInProgress = false
             board.status = failure
@@ -583,10 +598,9 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
                 activeSpace = destinationID
             }
             if failure == nil { refreshHistory() }
-            if failure != nil, !allowsMissionControl, showsFailure {
-                // Keep the destination available for an explicit click if the direct switch failed.
+            if failure != nil, showsFailure, pendingShortcut == nil {
                 show()
-                board.selected = id
+                board.selectSpace(id)
             }
         }
     }
@@ -669,7 +683,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         hide()
         switchInProgress = true
         Task { @MainActor in
-            _ = await board.system.activate(target, allowsMissionControl: true)
+            _ = await board.system.activate(target)
             switchInProgress = false
             refreshHistory()
             runPendingShortcut()
@@ -684,7 +698,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         }
         board.refresh(recentWindows: recentFocus.compactMap(\.windowID), onlyWindowFor: shortcut)
         if let id = board.placements.first(where: { $0.shortcut == shortcut })?.selectionID {
-            choose(id, allowsMissionControl: true, showsFailure: false)
+            choose(id, showsFailure: false)
         }
     }
 

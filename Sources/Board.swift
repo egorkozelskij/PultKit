@@ -72,15 +72,33 @@ struct BoardCard: Identifiable {
     var id: String { placement?.selectionID ?? space.bundleID.map { "app:" + $0 } ?? space.id }
 }
 
+enum GridZoom: Int, CaseIterable {
+    case smallest = 35, small = 50, compact = 70, standard = 100, large = 125, largest = 150
+
+    var scale: CGFloat { CGFloat(rawValue) / 100 }
+
+    func stepped(by offset: Int) -> GridZoom {
+        guard let index = Self.allCases.firstIndex(of: self), Self.allCases.indices.contains(index + offset) else { return self }
+        return Self.allCases[index + offset]
+    }
+}
+
 @MainActor
 final class Board: ObservableObject {
-    static let minimumColumns = 6
+    static let maximumColumns = 20
+    private static let maximumRows = 1000
     @Published private(set) var spaces: [Space] = []
     @Published private(set) var placements: [Placement] = []
     @Published private(set) var pinnedTargets: [String: Space] = [:]
     @Published var query = "" { didSet { if query != oldValue { selectSearchResult() } } }
     @Published var selected: String?
     @Published var editing = false
+    @Published var gridZoom = GridZoom(rawValue: UserDefaults.standard.integer(forKey: "gridZoom")) ?? .standard {
+        didSet { if canWrite { UserDefaults.standard.set(gridZoom.rawValue, forKey: "gridZoom") } }
+    }
+    @Published private(set) var openCardsCollapsed = UserDefaults.standard.bool(forKey: "openCardsCollapsed") {
+        didSet { if canWrite { UserDefaults.standard.set(openCardsCollapsed, forKey: "openCardsCollapsed") } }
+    }
     @Published var status: String?
     @Published var authorized = false
     @Published var recording: String?
@@ -133,6 +151,8 @@ final class Board: ObservableObject {
         file = home.appendingPathComponent("Library/Application Support/Spaceboard/board.json")
         if demo {
             canWrite = false
+            gridZoom = .standard
+            openCardsCollapsed = false
             authorized = true
             keyboardAvailable = true
             keyboardEnabled = true
@@ -190,7 +210,8 @@ final class Board: ObservableObject {
             let ids = Set(saved.map(\.spaceID))
             let cells = Set(saved.map(\.cell))
             guard ids.count == saved.count && cells.count == saved.count &&
-                    saved.allSatisfy({ (0..<10).contains($0.cell.column) && (0..<1000).contains($0.cell.row) })
+                    saved.allSatisfy({ (0..<Self.maximumColumns).contains($0.cell.column) &&
+                        (0..<Self.maximumRows).contains($0.cell.row) })
             else { throw CocoaError(.fileReadCorruptFile) }
             if saved.contains(where: { $0.kind == nil }) {
                 let backup = file.deletingLastPathComponent().appendingPathComponent("board.before-pins.json")
@@ -287,27 +308,43 @@ final class Board: ObservableObject {
     }
 
     var columns: Int {
-        columnCount(lastOccupied: placements.map(\.cell.column).max() ?? 0)
+        let lastOccupied = placements.map(\.cell.column).max() ?? -1
+        return min(Self.maximumColumns, max(preferredColumns, lastOccupied + 1 + (editing ? 1 : 0)))
     }
 
-    private func columnCount(lastOccupied: Int) -> Int {
-        min(10, max(Self.minimumColumns, lastOccupied + 1 + (editing ? 1 : 0)))
+    var preferredColumns: Int {
+        Int((CGFloat(editing ? 7 : 6) / gridZoom.scale).rounded())
     }
 
-    var cardHeight: Int { thumbnailsEnabled ? 112 : 82 }
+    var cardHeight: CGFloat { max(38, CGFloat(thumbnailsEnabled ? 112 : 82) * gridZoom.scale) }
+    var gridSpacing: CGFloat { max(4, 10 * gridZoom.scale) }
+    var stripCardWidth: CGFloat { max(65, 156 * gridZoom.scale) }
 
     var rows: Int {
         let occupied = placements.map(\.cell.row).max() ?? -1
-        return editing ? max(3, occupied + 2) : occupied + 1
+        return min(Self.maximumRows, max(editing ? 3 : 1, occupied + 2))
     }
 
-    var visibleRows: Int { rows + (openCards.count + columns - 1) / columns }
+    func stepZoom(by offset: Int) {
+        let next = gridZoom.stepped(by: offset)
+        if next != gridZoom { gridZoom = next }
+    }
+
+    func magnifyGrid(by magnification: CGFloat) {
+        if magnification >= 1.12 { stepZoom(by: 1) }
+        else if magnification <= 0.88 { stepZoom(by: -1) }
+    }
+
+    func toggleOpenCards() {
+        openCardsCollapsed.toggle()
+        if let selected, !matches.contains(where: { $0.id == selected }) { selectSearchResult() }
+    }
 
     var matches: [BoardCard] {
         let pins = placements.sorted { $0.cell < $1.cell }.compactMap { entry -> BoardCard? in
             pinnedTargets[entry.spaceID].map { BoardCard(space: $0, placement: entry) }
         }
-        return pins.filter { matchesSearch($0.space) } + openCards
+        return pins.filter { matchesSearch($0.space) } + (openCardsCollapsed ? [] : openCards)
     }
 
     var openCards: [BoardCard] {
@@ -347,7 +384,7 @@ final class Board: ObservableObject {
     @discardableResult
     func selectSpace(_ id: String) -> Bool {
         let options = matches
-        let exact = options.first { $0.space.id == id }
+        let exact = options.first { $0.id == id || $0.space.id == id }
         let byApp = spaces.first { $0.id == id }?.bundleID.flatMap { bundle in
             options.first { $0.space.bundleID == bundle }
         }
@@ -377,10 +414,8 @@ final class Board: ObservableObject {
 
     func step(row deltaRow: Int, column deltaColumn: Int) {
         let pins = matches.compactMap { card in card.placement.map { (id: card.id, cell: $0.cell) } }
-        let width = columns
-        let firstRow = rows
-        let list = openCards.enumerated().map { index, card in
-            (id: card.id, cell: Cell(row: firstRow + index / width, column: index % width))
+        let list = (openCardsCollapsed ? [] : openCards).enumerated().map { index, card in
+            (id: card.id, cell: Cell(row: rows, column: index))
         }
         let cells = pins + list
         guard let selected, let start = cells.first(where: { $0.id == selected })?.cell
@@ -402,7 +437,7 @@ final class Board: ObservableObject {
     }
 
     func move(_ id: String, to cell: Cell) {
-        guard editing, canWrite,
+        guard canWrite,
               (0..<columns).contains(cell.column), (0..<rows).contains(cell.row),
               let index = placements.firstIndex(where: { $0.spaceID == id }),
               placements[index].cell != cell else { return }
@@ -418,7 +453,7 @@ final class Board: ObservableObject {
 
     @discardableResult
     func assign(_ space: Space, to cell: Cell) -> Bool {
-        guard editing, canWrite,
+        guard canWrite,
               (0..<columns).contains(cell.column), (0..<rows).contains(cell.row) else { return false }
         let sameTarget: (Placement) -> Bool = {
             $0.spaceID == space.id || (space.bundleID != nil && $0.bundleID == space.bundleID)

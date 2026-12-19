@@ -71,7 +71,10 @@
 "Show Space thumbnails" = "Show Space thumbnails";
 "Allow screen recording for thumbnails" = "Allow screen recording for thumbnails";
 "Move to display" = "Move to display";
-"Drop on another display to move the Space." = "Drop on another display to move the Space.";
+"Drop on the grid to pin or move a card." = "Drop on the grid to pin or move a card.";
+"Zoom out" = "Zoom out";
+"Zoom in" = "Zoom in";
+"Reset grid zoom" = "Reset grid zoom";
 "macOS did not move this Space to the selected display." = "macOS did not move this Space to the selected display.";
 "Each display needs at least one desktop." = "Each display needs at least one desktop.";
 "Four-finger swipe up" = "Four-finger swipe up";
@@ -81,9 +84,12 @@
 "Could not switch directly. Click the card to try with Mission Control." = "Could not switch directly. Click the card to try with Mission Control.";
 "Open apps and desktops" = "Open apps and desktops";
 "No open apps or desktops" = "No open apps or desktops";
+"Collapsed" = "Collapsed";
+"Expanded" = "Expanded";
+"Drag pinned cards to rearrange them." = "Drag pinned cards to rearrange them.";
 "No open window" = "No open window";
 "Remove from grid" = "Remove from grid";
 "Windows" = "Windows";
 "Window %d" = "Window %d";
 "Choose a cell for “%@”" = "Choose a cell for “%@”";
-"Select an app on the right, then choose a cell. Drag pinned cards to rearrange them." = "Select an app on the right, then choose a cell. Drag pinned cards to rearrange them.";
+"Select an app or desktop below, then choose a cell. Drag pinned cards to rearrange them." = "Select an app or desktop below, then choose a cell. Drag pinned cards to rearrange them.";

@@ -62,8 +62,8 @@ final class SpacePreviews: ObservableObject {
             let visible = Set(available.filter(\.current).map(\.id))
             let desktops = Set(available.filter { $0.current && $0.windowID == nil }.map(\.id))
             let enteredDesktops = desktops.subtracting(visibleDesktops)
-            let nativeIDs = Set(available.map(\.id))
-            let spaces = available + cards.filter { !nativeIDs.contains($0.id) }
+            var knownIDs = Set(available.map(\.id))
+            let spaces = available + cards.filter { knownIDs.insert($0.id).inserted }
             let presented = Set(cards.map(\.id))
             let now = ProcessInfo.processInfo.systemUptime
             let selected = spaces.filter { space in
@@ -78,7 +78,6 @@ final class SpacePreviews: ObservableObject {
                 guard includesHiddenWindows, let window = space.windowID else { return false }
                 return cached?.windowID != window || now - (cached?.capturedAt ?? -.infinity) >= 45
             }
-            let knownIDs = Set(spaces.map(\.id))
             var updated = frames.filter { knownIDs.contains($0.key) }
             var changed = updated.count != frames.count
             let content = selected.contains(where: { visible.contains($0.id) })

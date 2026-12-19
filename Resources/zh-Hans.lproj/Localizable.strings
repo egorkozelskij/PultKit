@@ -71,7 +71,10 @@
 "Show Space thumbnails" = "显示空间缩略图";
 "Allow screen recording for thumbnails" = "允许录制屏幕以生成缩略图";
 "Move to display" = "移到显示器";
-"Drop on another display to move the Space." = "拖到另一台显示器即可移动此空间。";
+"Drop on the grid to pin or move a card." = "将卡片拖到网格中即可固定或移动。";
+"Zoom out" = "缩小";
+"Zoom in" = "放大";
+"Reset grid zoom" = "重置网格缩放";
 "macOS did not move this Space to the selected display." = "macOS 未能将此空间移到所选显示器。";
 "Each display needs at least one desktop." = "每台显示器至少需要保留一个桌面。";
 "Four-finger swipe up" = "四指上滑";
@@ -81,9 +84,12 @@
 "Could not switch directly. Click the card to try with Mission Control." = "无法直接切换。请点击卡片，通过调度中心切换。";
 "Open apps and desktops" = "已打开的应用和桌面";
 "No open apps or desktops" = "没有已打开的应用或桌面";
+"Collapsed" = "已折叠";
+"Expanded" = "已展开";
+"Drag pinned cards to rearrange them." = "拖动固定的卡片即可调整位置。";
 "No open window" = "没有打开的窗口";
 "Remove from grid" = "从网格移除";
 "Windows" = "窗口";
 "Window %d" = "窗口 %d";
 "Choose a cell for “%@”" = "为“%@”选择单元格";
-"Select an app on the right, then choose a cell. Drag pinned cards to rearrange them." = "在右侧选择应用，再选择单元格。拖动固定的卡片即可调整位置。";
+"Select an app or desktop below, then choose a cell. Drag pinned cards to rearrange them." = "在下方选择应用或桌面，再选择单元格。拖动固定的卡片即可调整位置。";

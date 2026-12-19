@@ -447,22 +447,33 @@ final class Spaces {
 
     private func navigate(to target: Space, allowsMissionControl: Bool) async -> Bool {
         if isVisible(target) { return true }
-        if allowsMissionControl, await selectInMissionControl(target) { return true }
+        if await waitForReleasedModifiers() {
+            if await moveWithSwipe(to: target) { return true }
+            if await moveWithKeyboard(to: target) { return true }
+        }
         if isVisible(target) { return true }
-        // A single native step can land directly on an adjacent Space. Long jumps
-        // should select the target in one operation rather than visit other windows.
-        return await moveWithKeyboard(to: target)
+        guard allowsMissionControl else { return false }
+        return await selectInMissionControl(target)
+    }
+
+    private func moveWithSwipe(to target: Space) async -> Bool {
+        guard #available(macOS 27.0, *), display(at: NSEvent.mouseLocation) == target.displayID else { return false }
+        let live = snapshot().filter { $0.displayID == target.displayID }
+        guard let current = live.first(where: \.current),
+              let destination = live.first(where: { $0.id == target.id }) else { return false }
+        let offset = destination.ordinal - current.ordinal
+        if offset == 0 { return true }
+
+        // Queue the complete transition before the Dock can focus an intermediate app.
+        for _ in 0..<abs(offset) {
+            guard SpaceSwipe.post(towardHigherOrdinal: offset > 0) else { return false }
+        }
+        guard await waitUntilVisible(destination, attempts: 13) else { return false }
+        try? await Task.sleep(for: .milliseconds(180))
+        return isVisible(destination)
     }
 
     private func moveWithKeyboard(to target: Space) async -> Bool {
-        guard focusedDisplay(in: snapshot()) == target.displayID else { return false }
-        // Wait for the shortcut's modifiers before sending a different native shortcut.
-        let modifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
-        for _ in 0..<24 {
-            if CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty { break }
-            try? await Task.sleep(for: .milliseconds(40))
-        }
-        guard CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty else { return false }
         let live = snapshot()
         guard focusedDisplay(in: live) == target.displayID,
               let start = live.first(where: { $0.displayID == target.displayID && $0.current }),
@@ -472,6 +483,15 @@ final class Spaces {
         if offset == 0 { return true }
         guard abs(offset) == 1, await postSpaceShortcut(right: offset > 0) else { return false }
         return await waitUntilVisible(destination, attempts: 13)
+    }
+
+    private func waitForReleasedModifiers() async -> Bool {
+        let modifiers: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
+        for _ in 0..<24 {
+            if CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty { return true }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        return CGEventSource.flagsState(.combinedSessionState).intersection(modifiers).isEmpty
     }
 
     private func focusedDisplay(in spaces: [Space]) -> String? {

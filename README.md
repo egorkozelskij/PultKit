@@ -74,7 +74,9 @@ Choose the app’s language in **System Settings → General → Language & Regi
 | Switch | Click a card or press Return |
 | Dismiss | Press Esc or click outside the palette |
 | Rearrange or assign a shortcut | Choose the sliders button, then drag a card or click it. **Move** lets you select the destination directly |
-| Pin an app or desktop | Open the layout editor, select an item in the right-hand list, then choose a cell |
+| Pin an app or desktop | Drag a card from the strip beneath the grid to an empty cell. In the layout editor you can also click a card, then choose a cell |
+| Adjust grid zoom | Use − and + at the bottom, or pinch with two fingers over the grid. Click the percentage to reset to 100% |
+| Collapse the strip | Click **Open apps and desktops**. Spaceboard remembers whether the strip is expanded |
 | Set a shortcut | In edit mode, click the card, then press the desired keys. Include Command, Option, or Control |
 | Remove a shortcut | In edit mode, select the card and choose **Remove shortcut** |
 
@@ -94,7 +96,7 @@ To move a Space, drag its card out of the board onto the destination display or 
 
 The grid belongs to you and starts empty. Open apps and desktops appear separately. Each app has one entry, with individual windows in its **Windows** menu. Pinned apps keep their cells and shortcuts when they close or restart. A muted icon and red dot mark a pin without an open window.
 
-An app shortcut prefers its remembered window when available. It can reconnect to another window of that app after a restart. Spaceboard checks the visible Space and focused window after switching. When a direct switch fails, Mission Control can select the target Space and may appear briefly. The native Control+arrow shortcut can also move to an adjacent Space. A macOS update can change the SkyLight interfaces used to list Spaces and activate windows.
+An app shortcut prefers its remembered window and can reconnect to another window of the same app after a restart. Keyboard shortcuts switch without opening Mission Control. On macOS 27, Spaceboard can use native horizontal swipes on the display under the pointer. The system’s Control+arrow shortcut can also move to an adjacent Space. If a keyboard switch fails, click the card to allow Mission Control to select the target. Spaceboard verifies the visible Space and focused window. A macOS update can change the system interfaces used for switching.
 
 ## Settings and support
 
