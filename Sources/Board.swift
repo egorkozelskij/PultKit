@@ -100,17 +100,42 @@ enum ShortcutHintFilter: Equatable {
 struct SpaceShortcutSequence {
     enum Action: Equatable {
         case unhandled
-        case waitForSecond(Shortcut.Stroke, fallback: Shortcut?)
+        case waitForSecond(Shortcut.Stroke)
         case activate(Shortcut)
     }
 
-    private var prefix: (first: Shortcut.Stroke, expires: ContinuousClock.Instant?)?
+    enum ModifierAction: Equatable {
+        case unchanged
+        case startTimeout
+        case activate(Shortcut)
+    }
+
+    private struct Prefix {
+        let first: Shortcut.Stroke
+        let fallback: Shortcut?
+        let hasChangingModifiers: Bool
+        var expires: ContinuousClock.Instant?
+    }
+
+    private var prefix: Prefix?
 
     mutating func cancel() { prefix = nil }
 
-    mutating func releaseModifiers(at now: ContinuousClock.Instant) {
-        guard let pending = prefix, pending.expires == nil else { return }
-        prefix = (pending.first, now.advanced(by: Shortcut.sequenceTimeout))
+    mutating func modifiersChanged(to flags: CGEventFlags, at now: ContinuousClock.Instant) -> ModifierAction {
+        guard let pending = prefix, pending.expires == nil else { return .unchanged }
+        let required = CGEventFlags(rawValue: pending.first.flags)
+        if let fallback = pending.fallback, !pending.hasChangingModifiers, !flags.contains(required) {
+            cancel()
+            return .activate(fallback)
+        }
+        guard flags.isEmpty else { return .unchanged }
+        prefix?.expires = now.advanced(by: Shortcut.sequenceTimeout)
+        return .startTimeout
+    }
+
+    mutating func takeFallback() -> Shortcut? {
+        defer { cancel() }
+        return prefix?.fallback
     }
 
     mutating func receive(code: UInt16, flags: CGEventFlags, at now: ContinuousClock.Instant,
@@ -127,17 +152,21 @@ struct SpaceShortcutSequence {
 
         var single: Shortcut?
         var first: Shortcut.Stroke?
+        var hasChangingModifiers = false
         for binding in bindings where binding.matches(code: code, flags: flags) {
-            if binding.second == nil {
-                single = binding
-            } else {
+            if let second = binding.second {
                 first = binding.first
+                hasChangingModifiers = hasChangingModifiers || second.flags != binding.flags
+            } else {
+                single = binding
             }
-            if first != nil, single != nil { break }
+            if first != nil, single != nil, !defersSingle || hasChangingModifiers { break }
         }
         if let first {
-            prefix = (first, defersSingle ? nil : now.advanced(by: Shortcut.sequenceTimeout))
-            if defersSingle || single == nil { return .waitForSecond(first, fallback: single) }
+            prefix = Prefix(first: first, fallback: defersSingle ? single : nil,
+                            hasChangingModifiers: hasChangingModifiers,
+                            expires: defersSingle ? nil : now.advanced(by: Shortcut.sequenceTimeout))
+            if defersSingle || single == nil { return .waitForSecond(first) }
         }
         if let single { return .activate(single) }
         return .unhandled

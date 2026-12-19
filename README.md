@@ -87,7 +87,7 @@ Choose the app’s language in **System Settings → General → Language & Regi
 
 To record a two-step shortcut, press both combinations within 800 ms of each other. Several cards can share the first step, for example `⌘⇧1 → ⌘⇧2` and `⌘⇧1 → ⌘⇧3`. To save a single shortcut, wait or press Return. Press Esc after selecting a card, before entering a shortcut, to unpin it.
 
-Shortcut hints are enabled by default. Hold the starting modifiers to see cards with matching shortcuts. The first key narrows the list, and the second opens the assigned Space. If the first step also has its own shortcut, release the modifiers and wait 800 ms to open it. Turn off **Show shortcut hints while holding modifiers** in **Settings → Shortcuts** to open the single-step Space immediately while still allowing 800 ms for the second step.
+Shortcut hints are enabled by default. Hold the starting modifiers to see cards with matching shortcuts. The first key narrows the list, and the second opens the assigned Space. If the first step has its own Space and every continuation uses the same modifiers, releasing any of those modifiers opens that Space immediately. If a continuation uses different modifiers, you have 800 ms after releasing them to enter the second step. Turn off **Show shortcut hints while holding modifiers** in **Settings → Shortcuts** to open the single-step Space on keypress while still allowing 800 ms for the second step.
 
 ### Apply the grid order in Mission Control
 

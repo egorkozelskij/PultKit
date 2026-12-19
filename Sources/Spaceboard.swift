@@ -237,7 +237,6 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
     private var shortcutHintCandidates: [ShortcutHint.Candidate] = []
     private var shortcutHintPresentation: Task<Void, Never>?
     private var shortcutHintTimeout: Task<Void, Never>?
-    private var shortcutHintFallback: Shortcut?
     private var shortcutHintPanel: Palette?
     private var shortcutHintContent: NSHostingView<BoardView>?
     private var eventTap: CFMachPort?
@@ -1495,8 +1494,12 @@ extension Spaceboard {
         switch shortcutSequence.receive(code: code, flags: flags, at: .now, bindings: bindings, defersSingle: guides) {
         case .unhandled:
             return false
-        case .waitForSecond(let stroke, let fallback):
-            if guides { awaitShortcutContinuation(after: stroke, fallback: fallback) }
+        case .waitForSecond(let stroke):
+            if guides {
+                shortcutHintTimeout?.cancel()
+                shortcutHintTimeout = nil
+                scheduleShortcutHint(.firstStroke(stroke), delay: .zero)
+            }
             return true
         case .activate(let binding):
             cancelShortcutHint(preservingSequence: true)
@@ -1513,9 +1516,18 @@ extension Spaceboard {
     private func updateShortcutHintModifiers(_ flags: CGEventFlags) {
         guard canShowShortcutHint else { cancelShortcutHint(); return }
         if case .firstStroke = shortcutHintFilter {
+            switch shortcutSequence.modifiersChanged(to: flags, at: .now) {
+            case .activate(let shortcut):
+                cancelShortcutHint()
+                DispatchQueue.main.async { [weak self] in self?.openShortcut(shortcut) }
+                return
+            case .startTimeout:
+                finishShortcutAfterRelease()
+            case .unchanged:
+                break
+            }
             if flags.isEmpty {
                 hideShortcutHintPanel()
-                finishShortcutAfterRelease()
             } else if shortcutHintPanel?.isVisible != true, shortcutHintPresentation == nil, let filter = shortcutHintFilter {
                 scheduleShortcutHint(filter, delay: .milliseconds(130))
             }
@@ -1531,22 +1543,15 @@ extension Spaceboard {
         scheduleShortcutHint(filter, delay: .milliseconds(130))
     }
 
-    private func awaitShortcutContinuation(after stroke: Shortcut.Stroke, fallback: Shortcut?) {
-        scheduleShortcutHint(.firstStroke(stroke), delay: .zero)
-        shortcutHintTimeout?.cancel()
-        shortcutHintTimeout = nil
-        shortcutHintFallback = fallback
-    }
-
     private func finishShortcutAfterRelease() {
         guard shortcutHintTimeout == nil, let filter = shortcutHintFilter else { return }
-        shortcutSequence.releaseModifiers(at: .now)
         shortcutHintTimeout = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Shortcut.sequenceTimeout)
             guard let self, !Task.isCancelled, self.shortcutHintFilter == filter else { return }
-            let fallback = self.canShowShortcutHint ? self.shortcutHintFallback : nil
+            let fallback = self.shortcutSequence.takeFallback()
+            let shouldActivate = self.canShowShortcutHint
             self.cancelShortcutHint()
-            if let fallback { self.openShortcut(fallback) }
+            if shouldActivate, let fallback { self.openShortcut(fallback) }
         }
     }
 
@@ -1645,7 +1650,6 @@ extension Spaceboard {
         shortcutHintFilter = nil
         shortcutHintTimeout?.cancel()
         shortcutHintTimeout = nil
-        shortcutHintFallback = nil
         hideShortcutHintPanel()
         shortcutHintPanel?.close()
         shortcutHintPanel = nil
