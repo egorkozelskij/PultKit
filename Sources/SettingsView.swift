@@ -17,10 +17,11 @@ enum ProjectLinks {
 
 struct SettingsView: View {
     enum Page: CaseIterable {
-        case general, shortcuts, trackpad, support
+        case general, modules, shortcuts, trackpad, support
 
         var title: LocalizedStringKey {
             switch self {
+            case .modules: "Modules"
             case .general: "General"
             case .shortcuts: "Shortcuts"
             case .trackpad: "Trackpad"
@@ -30,6 +31,7 @@ struct SettingsView: View {
 
         var symbol: String {
             switch self {
+            case .modules: "square.grid.2x2"
             case .general: "gearshape"
             case .shortcuts: "keyboard"
             case .trackpad: "rectangle.and.hand.point.up.left"
@@ -48,20 +50,39 @@ struct SettingsView: View {
     let updateGestures: () -> Void
     let updateThumbnails: () -> Void
     var updateDisplayLayout: () -> Void = {}
+    var updateMissionControlSync: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 0) {
-            List(Page.allCases, id: \.self, selection: $selectedPage) { page in
-                Label(page.title, systemImage: page.symbol)
+            VStack(spacing: 4) {
+                ForEach(Page.allCases, id: \.self) { page in
+                    let selected = selectedPage == page
+                    Button { Toolkit.shared.settingsTool = nil; selectedPage = page } label: {
+                        Label(page.title, systemImage: page.symbol)
+                            .foregroundStyle(selected ? Color.accentColor : .primary)
+                            .fontWeight(selected ? .semibold : .regular)
+                            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                            .padding(.horizontal, 10)
+                            .background(selected ? Color.accentColor.opacity(0.15) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+                Spacer()
             }
-            .listStyle(.sidebar)
-            .accessibilityLabel("Settings…")
+            .padding(10)
             .frame(width: 194)
+            .background(.bar)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Settings…")
 
             Divider()
 
             Group {
                 switch selectedPage ?? .general {
+                case .modules: ModulesView()
                 case .general: general
                 case .shortcuts: shortcuts
                 case .trackpad: trackpad
@@ -71,6 +92,9 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(minWidth: 660, minHeight: 400)
+        .onReceive(Toolkit.shared.$settingsTool) { tool in
+            if tool != nil { selectedPage = .modules }
+        }
         .onChange(of: selectedPage) {
             board.cancelBoardShortcutRecording()
         }
@@ -101,6 +125,16 @@ struct SettingsView: View {
                     .onChange(of: board.thumbnailsEnabled) { updateThumbnails() }
                 if board.thumbnailsEnabled && !previews.authorized {
                     Button("Allow screen recording for thumbnails") { previews.requestPermission() }
+                }
+            }
+            Section {
+                Toggle("Sync grid order with Mission Control", isOn: $board.syncMissionControlOrder)
+                    .onChange(of: board.syncMissionControlOrder) { updateMissionControlSync() }
+            } footer: {
+                if let status = board.missionControlOrderStatus, board.syncMissionControlOrder {
+                    Text(status)
+                } else {
+                    Text("Pinned Spaces come first, left to right and row by row on each display. Other Spaces follow in their existing order.")
                 }
             }
             Section("Permissions") {

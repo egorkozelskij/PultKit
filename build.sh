@@ -7,7 +7,7 @@ PULTKIT_SIGNING_IDENTITY="${PULTKIT_SIGNING_IDENTITY-${SPACEBOARD_SIGNING_IDENTI
 PULTKIT_SUPPORT_URL="${PULTKIT_SUPPORT_URL-${SPACEBOARD_SUPPORT_URL:-}}"
 
 project="$(cd "$(dirname "$0")" && pwd)"
-destination="${1:-$project/build/PultKit.app}"
+destination="${1:-$project/build/Local.noindex/PultKit.app}"
 if [[ -x "$destination/Contents/MacOS/PultKit" ]] &&
     pgrep -f "^$destination/Contents/MacOS/PultKit([[:space:]]|$)" >/dev/null; then
     printf 'Quit this copy of PultKit before replacing it.\n' >&2
@@ -22,6 +22,7 @@ mkdir -p "$app/Contents/MacOS" "$resources" "$(dirname "$destination")"
 
 cp "$project/Info.plist" "$app/Contents/Info.plist"
 cp "$project/LICENSE" "$resources/License.txt"
+cp "$project/THIRD_PARTY_NOTICES" "$project/Resources/PultStatus.png" "$resources/"
 cp -R "$project"/Resources/*.lproj "$resources/"
 # Fall back to the same Simplified Chinese catalog for Traditional Chinese preferences.
 cp -R "$resources/zh-Hans.lproj" "$resources/zh-Hant.lproj"
@@ -50,7 +51,7 @@ case "$arch" in arm64|x86_64|universal) ;; *) printf 'Unsupported architecture.\
 compile() {
     xcrun swiftc -swift-version 6 -O -target "$1-apple-macos15.0" \
         -framework AppKit -framework SwiftUI -framework ApplicationServices -framework ServiceManagement -framework ScreenCaptureKit -framework IOKit \
-        "$project"/Sources/*.swift -o "$2"
+        "$project"/Sources/*.swift "$project"/Sources/Modules/*.swift -o "$2"
 }
 if [[ "$arch" == universal ]]; then
     compile arm64 "$staging/arm64"

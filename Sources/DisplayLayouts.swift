@@ -28,7 +28,8 @@ struct DisplayReturn: Codable, Equatable {
     }
 
     static func key(for placement: Placement) -> String {
-        placement.bundleID.map { "app:" + $0 } ?? "space:" + placement.spaceID
+        if placement.kind == .window { return placement.spaceID }
+        return placement.bundleID.map { "app:" + $0 } ?? "space:" + placement.spaceID
     }
 
     func matches(_ space: Space) -> Bool {
@@ -69,6 +70,18 @@ final class DisplayLayouts {
         }
     }
 
+    var profile: [String: DisplayLayout] { saved.grids }
+    func apply(_ grids: [String: DisplayLayout]) -> Bool {
+        update { next in
+            for (id, layout) in grids {
+                next.grids[id] = layout
+                for pin in layout.placements where pin.kind == .application {
+                    next.preferredDisplay[DisplayReturn.key(for: pin)] = id
+                }
+            }
+        }
+    }
+
     var hasGrids: Bool { !saved.grids.isEmpty }
     var allShortcuts: [Shortcut] { saved.grids.values.flatMap { $0.placements.compactMap(\.shortcut) } }
 
@@ -82,18 +95,41 @@ final class DisplayLayouts {
 
     @discardableResult
     func save(_ layout: DisplayLayout, for display: String) -> Bool {
-        update { $0.grids[display] = layout }
+        update { next in
+            let previous = Set(next.grids[display]?.placements.map(DisplayReturn.key(for:)) ?? [])
+            for pin in layout.placements where pin.kind == .application {
+                let key = DisplayReturn.key(for: pin)
+                if !previous.contains(key) { next.preferredDisplay[key] = display }
+            }
+            next.grids[display] = layout
+        }
     }
 
     func recordManualMove(from source: Space, of moved: Space, to display: String, drop: BoardDropTarget?,
-                          connected: Set<String>, replacingHiddenPin: String?) -> Bool {
-        let sourceKey = DisplayReturn.key(for: source)
-        let key = DisplayReturn.key(for: moved)
+                          connected: Set<String>, replacingHiddenPin: String?, asWindow: Bool = false) -> Bool {
+        // A secondary window owns its cell, never the primary app's shortcut or display preference.
+        let sourceKey: String
+        let key: String
+        if asWindow {
+            guard let identity = source.windowIdentity, moved.windowIdentity != nil else { return false }
+            let old = layout(for: source.displayID).placements.first {
+                $0.kind == .window && $0.windowIdentity == identity
+            }
+            sourceKey = old?.spaceID ?? "target:" + UUID().uuidString
+            key = sourceKey
+        } else {
+            sourceKey = DisplayReturn.key(for: source)
+            key = DisplayReturn.key(for: moved)
+        }
         let keys = Set([sourceKey, key])
+        let sourcePin = layout(for: source.displayID).placements.first { DisplayReturn.key(for: $0) == sourceKey }
+        let existing = layout(for: display).placements.first { keys.contains(DisplayReturn.key(for: $0)) }
+        if case .cell(let cell) = drop, existing == nil,
+           layout(for: display).placements.contains(where: { $0.cell == cell && $0.spaceID != replacingHiddenPin }) {
+            return false
+        }
         return update {
-            let sourcePin = $0.grids[source.displayID]?.placements.first { DisplayReturn.key(for: $0) == sourceKey }
             var destination = $0.grids[display] ?? DisplayLayout()
-            let existing = destination.placements.first { keys.contains(DisplayReturn.key(for: $0)) }
             if case .cell(let cell) = drop {
                 destination.placements.removeAll { keys.contains(DisplayReturn.key(for: $0)) }
                 if let occupant = destination.placements.firstIndex(where: { $0.cell == cell }) {
@@ -103,18 +139,14 @@ final class DisplayLayouts {
                         destination.placements.remove(at: occupant)
                     }
                 }
-                // The window can finish moving after the user edits the destination cell.
-                if !destination.placements.contains(where: { $0.cell == cell }) {
-                    let shortcut = sourcePin?.shortcut ?? existing?.shortcut
-                    let available = shortcut.flatMap { binding in
-                        destination.placements.contains { $0.shortcut?.matches(binding) == true } ? nil : binding
-                    }
-                    destination.placements.append(Placement(spaceID: moved.id, bundleID: moved.bundleID, name: moved.name,
-                        cell: cell, shortcut: available, windowIdentity: moved.windowIdentity,
-                        kind: moved.bundleID == nil ? .desktop : .application))
-                } else if let existing {
-                    destination.placements.append(existing)
+                let shortcut = sourcePin?.shortcut ?? existing?.shortcut
+                let available = shortcut.flatMap { binding in
+                    destination.placements.contains { $0.shortcut?.matches(binding) == true } ? nil : binding
                 }
+                destination.placements.append(Placement(spaceID: asWindow ? key : moved.id,
+                    bundleID: moved.bundleID, name: moved.name, cell: cell, shortcut: available,
+                    windowIdentity: moved.windowIdentity,
+                    kind: asWindow ? .window : (moved.bundleID == nil ? .desktop : .application)))
             } else if drop == .openCards {
                 destination.placements.removeAll { keys.contains(DisplayReturn.key(for: $0)) }
             } else if let existing, let index = destination.placements.firstIndex(of: existing) {
@@ -125,10 +157,12 @@ final class DisplayLayouts {
             for other in connected where other != display {
                 $0.grids[other]?.placements.removeAll { keys.contains(DisplayReturn.key(for: $0)) }
             }
-            $0.preferredDisplay[key] = display
-            if sourceKey != key { $0.preferredDisplay[sourceKey] = nil }
+            if !asWindow {
+                $0.preferredDisplay[key] = display
+                if sourceKey != key { $0.preferredDisplay[sourceKey] = nil }
+            }
             for origin in Array($0.displaced.keys) {
-                $0.displaced[origin]?.removeAll { keys.contains($0.key) }
+                $0.displaced[origin]?.removeAll { asWindow ? $0.window == source.windowIdentity : keys.contains($0.key) }
             }
         }
     }
@@ -152,7 +186,7 @@ final class DisplayLayouts {
         var savedOwners: [String: String] = [:]
         for (key, pins) in pinnedDisplays {
             if let preferred = saved.preferredDisplay[key], connected.contains(preferred),
-               pins.contains(preferred) || liveDisplays[key]?.contains(preferred) == true {
+               pins.contains(preferred) {
                 savedOwners[key] = preferred
             } else if let returning = pins.first(where: { display in
                 saved.displaced[display]?.contains { $0.key == key } == true &&
@@ -219,6 +253,34 @@ final class DisplayLayouts {
         }
     }
 
+    func fullScreenDestination(for space: Space, in spaces: [Space], connected: Set<String>) -> String? {
+        guard space.fullscreenTileCount == 1, space.windowID != nil, let bundle = space.bundleID else { return nil }
+        if let identity = space.windowIdentity, connected.contains(where: { display in
+            layout(for: display).placements.contains { $0.kind == .window && $0.windowIdentity == identity }
+        }) { return nil }
+        let pins = connected.flatMap { display in
+            layout(for: display).placements.filter { $0.kind != .window && $0.bundleID == bundle }.map { (display, $0) }
+        }
+        guard pins.count == 1, let (display, pin) = pins.first, pin.pinsFullScreenSpace,
+              saved.preferredDisplay[DisplayReturn.key(for: pin)].map({ $0 == display }) != false else { return nil }
+        if let remembered = pin.windowIdentity, let current = space.windowIdentity,
+           remembered.pid == current.pid, remembered.launchedAt == current.launchedAt {
+            return remembered == current ? display : nil
+        }
+        // A restart invalidates the process and window identity. Only reattach an unambiguous replacement.
+        let fullScreen = spaces.filter { $0.bundleID == bundle && $0.fullscreenTileCount != nil && $0.windowID != nil }
+        return fullScreen.count == 1 && fullScreen.first?.id == space.id ? display : nil
+    }
+
+    func rememberFullScreenWindow(_ space: Space, on display: String) {
+        guard let bundle = space.bundleID, let identity = space.windowIdentity,
+              var layout = saved.grids[display],
+              let index = layout.placements.firstIndex(where: { $0.bundleID == bundle && $0.pinsFullScreenSpace }),
+              layout.placements[index].windowIdentity != identity else { return }
+        layout.placements[index].windowIdentity = identity
+        save(layout, for: display)
+    }
+
     func finishReturn(_ target: DisplayReturn, to display: String) {
         update { $0.displaced[display]?.removeAll { $0 == target } }
     }
@@ -248,6 +310,7 @@ final class DisplayLayouts {
         var next = saved
         change(&next)
         guard next != saved else { return true }
+        guard next.grids.values.allSatisfy({ Board.validPlacements($0.placements) }) else { return false }
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()

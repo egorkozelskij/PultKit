@@ -5,10 +5,34 @@ import SwiftUI
 enum DemoArtwork {
     static func render(to file: URL, arguments: [String]) throws {
         let board = Board(demo: true)
-        let previews = SpacePreviews(demoImages: thumbnailImages(for: board.spaces))
+        let previews = SpacePreviews(
+            demoImages: arguments.contains("--compact") || arguments.contains(where: { $0.hasPrefix("--module") })
+                ? [:] : thumbnailImages(for: board.spaces))
         let window: NSWindow
-        if arguments.contains("--settings") || arguments.contains("--support") {
-            window = settingsWindow(board: board, previews: previews, support: arguments.contains("--support"))
+        if let option = arguments.first(where: { $0.hasPrefix("--module=") }) {
+            let kit = Toolkit(demo: true)
+            kit.meter.snapshot.volumes = [
+                Volume(
+                    id: URL(fileURLWithPath: "/"), removable: false, used: 385_000_000_000,
+                    size: 1_000_000_000_000, format: "APFS", name: "Macintosh HD")
+            ]
+            kit.page = Tool.menuPages.first { $0.rawValue == option.dropFirst(9) }
+            window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: ToolPanel.size), styleMask: [.borderless],
+                backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: arguments.contains("--light") ? .aqua : .darkAqua)
+            let host = NSHostingView(rootView: ToolPanel(kit: kit))
+            host.sizingOptions = []
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            window.setContentSize(kit.menuSize)
+        } else if arguments.contains("--settings") || arguments.contains("--support")
+            || arguments.contains("--modules")
+        {
+            window = settingsWindow(
+                board: board, previews: previews, support: arguments.contains("--support"),
+                modules: arguments.contains("--modules"))
+            window.appearance = NSAppearance(named: arguments.contains("--light") ? .aqua : .darkAqua)
         } else {
             board.editing = arguments.contains("--editing")
             if arguments.contains("--compact") {
@@ -34,17 +58,17 @@ enum DemoArtwork {
         try data.write(to: file, options: .atomic)
     }
 
-    private static func settingsWindow(board: Board, previews: SpacePreviews, support: Bool) -> NSWindow {
+    private static func settingsWindow(board: Board, previews: SpacePreviews, support: Bool, modules:Bool) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 430),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
-        window.title = "PultKit Settings"
+        window.title = localized("PultKit Settings")
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = NSHostingView(rootView: SettingsView(
-            board: board, previews: previews, selectedPage: support ? .support : .shortcuts,
+            board: board, previews: previews, selectedPage: support ? .support : modules ? .modules:.shortcuts,
             setKeyboard: { _ in }, setLogin: { _ in }, requestControlAccess: {}, requestKeyboardAccess: {},
             updateGestures: {}, updateThumbnails: {}
-        ).environment(\.locale, Locale(identifier: "en")))
+        ).environment(\.locale, Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")))
         return window
     }
 
@@ -67,7 +91,7 @@ enum DemoArtwork {
                 .padding(.horizontal, 36)
                 .padding(.vertical, 32)
                 .background { backdrop }
-                .environment(\.locale, Locale(identifier: "en"))
+                .environment(\.locale, Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en"))
         )
         return window
     }
@@ -141,6 +165,29 @@ enum DemoArtwork {
                            center: .topLeading, startRadius: 22, endRadius: 720)
             RadialGradient(colors: [Color(red: 0.47, green: 0.24, blue: 0.64), .clear],
                            center: .bottomTrailing, startRadius: 20, endRadius: 630)
+        }
+    }
+}
+
+enum DemoTrends {
+    static func samples(_ key: Trend) -> [Reading] {
+        let now = Date()
+        return (0..<40).map { i in
+            let t = Double(i)
+            let x = sin(t*0.52)*0.12 + cos(t*1.27)*0.10 + sin(t*3.1)*0.06
+            let y = cos(t*0.31)*0.09 + sin(t*1.37)*0.07
+            var point = Reading(time:now.addingTimeInterval((t-39)*2),value:0)
+            switch key {
+            case .cpu: point.value = i == 39 ? 0.18 : 0.30+x
+            case .gpu: point.value = i == 39 ? 0.36 : 0.44+y*1.6
+            case .memory: point.value = i == 39 ? 0.596 : 0.53+t*0.002+x*0.09
+            case .battery: point.value = 0.81 + floor((39-t)/15)*0.01
+            case .systemPower: point.value = i == 39 ? 14.2 : 15+x*21
+            case .network, .storage:
+                point.value = (key == .network ? 4.2 : 12.4) * 1e6 * (i == 39 ? 1 : (0.65+x*2.2))
+                point.secondary = (key == .network ? 680000 : 860000) * (i == 39 ? 1 : 1.6+y*8)
+            }
+            return point
         }
     }
 }

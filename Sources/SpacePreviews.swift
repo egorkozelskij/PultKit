@@ -88,18 +88,19 @@ final class SpacePreviews: ObservableObject {
         let revision = cacheRevision
         let available = system.snapshot()
         let visible = Set(available.filter(\.current).map(\.id))
-        let desktops = Set(available.filter { $0.current && $0.windowID == nil }.map(\.id))
+        let desktops = Set(available.filter { $0.current && $0.fullscreenTileCount == nil }.map(\.id))
         let enteredDesktops = desktops.subtracting(visibleDesktops)
         var knownIDs = Set(available.map(\.id))
         let spaces = available + cards.filter { knownIDs.insert($0.id).inserted }
         let presented = Set(cards.map(\.id))
         let now = ProcessInfo.processInfo.systemUptime
         let selected = spaces.filter { space in
+            if space.fullscreenTileCount != nil && space.windowID == nil { return false }
             if includesHiddenWindows, !presented.contains(space.id) { return false }
             let cached = frames[space.id]
             if visible.contains(space.id) {
                 if includesHiddenWindows {
-                    return now - (cached?.capturedAt ?? -.infinity) >= 2
+                    return cached?.windowID != space.windowID || now - (cached?.capturedAt ?? -.infinity) >= 2
                 }
                 return desktops.contains(space.id) && (enteredDesktops.contains(space.id) || cached == nil)
             }
@@ -108,7 +109,11 @@ final class SpacePreviews: ObservableObject {
             // Reuse the snapshot until the window changes or becomes visible.
             return cached?.windowID != window
         }
-        var updated = frames.filter { knownIDs.contains($0.key) }
+        // Never show a previous window's thumbnail after macOS reuses its Space.
+        var updated: [String: Frame] = [:]
+        for space in spaces {
+            if let cached = frames[space.id], cached.windowID == space.windowID { updated[space.id] = cached }
+        }
         var changed = updated.count != frames.count
         let content = selected.contains(where: { visible.contains($0.id) })
             ? try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)

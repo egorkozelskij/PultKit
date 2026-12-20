@@ -91,9 +91,7 @@ struct BoardView: View {
     let choose: (String) -> Void
     let close: () -> Void
     let enableKeyboard: () -> Void
-    var openSettings: () -> Void = {}
     var focusForShortcutRecording: () -> Void = {}
-    var applyMissionControlOrder: () -> Void = {}
     var updatePanelLayout: (Bool) -> Void = { _ in }
     var moveToDisplay: (String, String) -> Void = { _, _ in }
     var droppedOutsideBoard: (String) -> Void = { _ in }
@@ -223,17 +221,6 @@ struct BoardView: View {
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .frame(maxWidth: 345)
                 .background(tile, in: RoundedRectangle(cornerRadius: 8))
-            } else {
-                Button(action: applyMissionControlOrder) {
-                    Label("Apply order in Mission Control", systemImage: "rectangle.3.group")
-                        .font(.system(size: 12, weight: .semibold))
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                        .background(tile, in: RoundedRectangle(cornerRadius: 7))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(accent)
-                .help("Reorders the Spaces on this display to match the grid.")
             }
             Spacer(minLength: 10)
             Button {
@@ -260,16 +247,6 @@ struct BoardView: View {
             .foregroundStyle(accent)
             .accessibilityLabel(Text(board.editing ? localized("Done") : localized("Edit layout")))
             .help(Text(board.editing ? localized("Finish editing") : localized("Arrange Spaces and assign shortcuts")))
-            Button(action: openSettings) {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 13, weight: .medium))
-                    .frame(width: 32, height: 30)
-                    .background(tile, in: RoundedRectangle(cornerRadius: 7))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(accent)
-            .accessibilityLabel("Settings…")
-            .help("Settings…")
             Button(action: close) {
                 Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
                     .frame(width: 28, height: 30)
@@ -443,7 +420,8 @@ struct BoardView: View {
                         .frame(width: cardMetrics.iconSize, height: cardMetrics.iconSize).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                cardMarkers(placement.shortcut, indicator: Color(red: 0.94, green: 0.33, blue: 0.36), dimmed: true)
+                cardMarkers(board.displayedShortcut(for: placement),
+                            indicator: Color(red: 0.94, green: 0.33, blue: 0.36), dimmed: true)
             }
             Spacer(minLength: 0)
             Text(placement.name).font(.system(size: cardMetrics.titleSize, weight: .semibold)).lineLimit(1)
@@ -483,14 +461,14 @@ struct BoardView: View {
         DragGesture(minimumDistance: 8, coordinateSpace: .named(boardSpace))
             .updating($dragging) { _, state, _ in state = id }
             .updating($localDrop) { value, state, _ in
-                state = dropDestination(at: value.location, movingPin: placement != nil)
+                state = dropDestination(at: value.location, movingPin: placement != nil, space: space)
             }
             .onChanged { _ in
                 if let space { trackExternalDrop(space.id) }
             }
             .onEnded { value in
                 defer { trackExternalDrop(nil) }
-                switch dropDestination(at: value.location, movingPin: placement != nil) {
+                switch dropDestination(at: value.location, movingPin: placement != nil, space: space) {
                 case .cell(let destination):
                     if let placement { board.move(placement.spaceID, to: destination) }
                     else if let space, board.assign(space, to: destination) {
@@ -511,9 +489,13 @@ struct BoardView: View {
             }
     }
 
-    private func dropDestination(at location: CGPoint, movingPin: Bool) -> BoardDropTarget? {
+    private func dropDestination(at location: CGPoint, movingPin: Bool, space: Space?) -> BoardDropTarget? {
         switch dropZones.target(at: location, in: board) {
-        case .cell(let cell) where movingPin || !board.visiblePlacements.contains(where: { $0.cell == cell }):
+        case .cell(let cell):
+            if !movingPin, let occupant = board.visiblePlacements.first(where: { $0.cell == cell }) {
+                guard occupant.kind == .window, occupant.bundleID == space?.bundleID,
+                      board.pinnedTargets[occupant.spaceID] == nil else { return nil }
+            }
             return .cell(cell)
         case .openCards where movingPin:
             return .openCards
@@ -586,7 +568,9 @@ struct BoardView: View {
 
     private func card(_ item: BoardCard, height: CGFloat, activate: (() -> Void)? = nil) -> some View {
         let space = item.space
-        let shortcut = item.placement?.shortcut
+        let windowTitle = (item.representsWindow || item.placement?.kind == .window) ? space.windowTitle?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        let title = windowTitle.flatMap { $0.isEmpty ? nil : $0 } ?? space.name
+        let shortcut = item.placement.flatMap { activate == nil ? board.displayedShortcut(for: $0) : $0.shortcut }
         let windowCount = activate == nil ? board.windows(for: item).count : 0
         let isEditingCard = item.placement.map { board.recording == $0.spaceID } ?? false
         let highlighted = activate == nil && (board.selected == item.id || isEditingCard || dragging == item.id || assigning == space.id)
@@ -627,7 +611,7 @@ struct BoardView: View {
                     cardMarkers(shortcut, indicator: space.current ? accent : nil)
                 }
                 Spacer(minLength: 0)
-                Text(space.name).font(.system(size: cardMetrics.titleSize, weight: .semibold)).lineLimit(1)
+                Text(title).font(.system(size: cardMetrics.titleSize, weight: .semibold)).lineLimit(1)
                 if board.showsDisplayNames {
                     Text(space.displayName.localizedCaseInsensitiveContains("Retina") ? "Retina" : space.displayName)
                         .font(.system(size: cardMetrics.detailSize)).lineLimit(1).foregroundStyle(.secondary)
@@ -662,8 +646,9 @@ struct BoardView: View {
             .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .help("\(space.name) · \(space.displayName)")
-        .accessibilityLabel(space.name)
+        .help(title == space.name ? "\(space.name) · \(space.displayName)" : "\(title) · \(space.name) · \(space.displayName)")
+        .accessibilityLabel(title == space.name ? title : "\(space.name), \(title)")
+        .accessibilityValue(shortcut?.displayLabel ?? "")
         .accessibilityHint(space.displayName)
         .accessibilityAddTraits(highlighted ? [.isSelected] : [])
         .id(item.id)

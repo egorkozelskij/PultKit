@@ -10,6 +10,7 @@ final class Palette: NSPanel {
     weak var controller: PultKit?
     var board: Board?
     var dropZones = BoardDropZones()
+    var showsBackdrop = true
     private let surface = NSView()
     private let glass = NSVisualEffectView()
     private var backgroundPanel: NSPanel?
@@ -28,7 +29,7 @@ final class Palette: NSPanel {
     }
 
     override func orderOut(_ sender: Any?) {
-        backgroundPanel?.orderOut(sender)
+        releaseBackground()
         super.orderOut(sender)
     }
 
@@ -118,8 +119,9 @@ final class Palette: NSPanel {
     }
 
     private func releaseBackground() {
-        backgroundPanel?.close()
+        let background = backgroundPanel
         backgroundPanel = nil
+        background?.close()
     }
 
     func dropTarget(at screenPoint: NSPoint) -> BoardDropTarget? {
@@ -176,14 +178,19 @@ final class SettingsWindow: NSWindow {
     }
 
     override func resignKey() {
+        Toolkit.shared.actions.cancel()
         board?.cancelBoardShortcutRecording()
         super.resignKey()
     }
 }
 
+#if !PULTKIT_TEST
 @main
+#endif
 @MainActor
 final class PultKit: NSObject, NSApplicationDelegate {
+    private let kit = Toolkit.shared
+    private var newDisplays: Set<String> = []
     private let board = Board()
     private let trackpad = TrackpadSwipe()
     private let displayLayouts = DisplayLayouts(file: FileManager.default.homeDirectoryForCurrentUser
@@ -196,6 +203,11 @@ final class PultKit: NSObject, NSApplicationDelegate {
     private var returningDisplays: Set<String> = []
     private var displayUpdate: Task<Void, Never>?
     private var displayRestore: Task<Void, Never>?
+    private var fullScreenDetection: Task<Void, Never>?
+    private var knownFullScreenSpaces: Set<String> = []
+    private var missionControlOrderPending = false
+    private var lastSpaceOrder: [String: [Int]] = [:]
+    private var missionControlOrderTask: Task<Void, Never>?
     private var panelSurfaceCleanup: Task<Void, Never>?
     private var showsAllDisplays = false
     private weak var highlightedDropBoard: Board?
@@ -203,9 +215,9 @@ final class PultKit: NSObject, NSApplicationDelegate {
     private var activeSwipe: (device: UInt, direction: SwipeDirection)?
     private var swipeAnimation: UUID?
 
-    private var visiblePalettes: [Palette] {
-        ([sharedPalette].compactMap { $0 } + Array(displayPalettes.values)).filter(\.isVisible)
-    }
+    private var allPalettes: [Palette] { [sharedPalette].compactMap { $0 } + Array(displayPalettes.values) }
+
+    private var visiblePalettes: [Palette] { allPalettes.filter(\.isVisible) }
 
     private var palette: Palette? {
         let visible = visiblePalettes
@@ -222,6 +234,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
     private var lastSpace: String?
     private var activeSpace: String?
     private var recentFocus: [AppFocus] = []
+    private static let switcherHoldMilliseconds = 180
     private var quickReturn: AppFocus?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var windowObserver: AXObserver?
@@ -270,6 +283,12 @@ final class PultKit: NSObject, NSApplicationDelegate {
             }
             return
         }
+        if let identifier = Bundle.main.bundleIdentifier,
+           let running = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+            .first(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) {
+            running.activate()
+            return
+        }
         let handler = PultKit()
         application.setActivationPolicy(.accessory)
         application.delegate = handler
@@ -282,7 +301,10 @@ final class PultKit: NSObject, NSApplicationDelegate {
             launchEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue != keyAELaunchedAsLogInItem)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem?.button {
-            button.image = NSImage(systemSymbolName: "square.grid.3x3", accessibilityDescription: "PultKit")
+            button.image = Bundle.main.url(forResource: "PultStatus", withExtension: "png").flatMap(NSImage.init(contentsOf:))
+                ?? NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "PultKit")
+            button.image?.size = NSSize(width: 17, height: 17)
+            button.setAccessibilityLabel("PultKit")
             button.image?.isTemplate = true
             button.toolTip = "PultKit"
         }
@@ -293,7 +315,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
             if SMAppService.mainApp.status == .notRegistered { setLogin(true) }
         }
         refreshLogin()
-        configureStatusMenu()
+        configureToolkit()
         workspaceObservers = [NSWorkspace.didActivateApplicationNotification,
                               NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification].map { name in
             NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) {
@@ -301,8 +323,9 @@ final class PultKit: NSObject, NSApplicationDelegate {
                     guard let self else { return }
                     if name != NSWorkspace.activeSpaceDidChangeNotification { self.refreshAccess() }
                     self.refreshHistory()
-                    if name == NSWorkspace.activeSpaceDidChangeNotification, self.palette?.isVisible != true {
-                        self.refreshThumbnails()
+                    if name == NSWorkspace.activeSpaceDidChangeNotification {
+                        self.scheduleFullScreenRestore()
+                        if self.palette?.isVisible != true { self.refreshThumbnails() }
                     }
                     if name == NSWorkspace.didWakeNotification { self.trackpad?.refreshDevices() }
                 }
@@ -311,14 +334,21 @@ final class PultKit: NSObject, NSApplicationDelegate {
         refreshAccess()
         refreshHistory()
         refreshTrackpad()
-        board.otherLayoutShortcuts = { [weak self] in self?.displayLayouts.allShortcuts ?? [] }
+        board.otherLayoutShortcuts = { [weak self] in (self?.displayLayouts.allShortcuts ?? []) + Array(self?.kit.actions.bindings.values ?? [:].values) }
+        board.gridDidChange = { [weak self] in self?.requestMissionControlOrder() }
         connectedDisplays = Set(board.system.displays.map(\.id))
-        if board.separateDisplays {
-            refreshDisplayBoards()
+        if kit.enabled(.board), board.separateDisplays {
+            let native = board.system.snapshot()
+            knownFullScreenSpaces = Set(native.filter { $0.fullscreenTileCount != nil && $0.windowID != nil }.map(\.id))
+            refreshDisplayBoards(nativeSpaces: native)
             returningDisplays = connectedDisplays
             restoreDisplaysIfIdle()
         }
+        requestMissionControlOrder()
         refreshThumbnails()
+        if !openedDirectly, defaults.bool(forKey:"restoreWorkspace"), kit.enabled(.board) {
+            kit.profiles.apply(launch: defaults.bool(forKey:"launchWorkspaceApps"))
+        }
         if openedDirectly { openSettings() }
     }
 
@@ -339,8 +369,11 @@ final class PultKit: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        kit.stop()
         displayUpdate?.cancel()
         displayRestore?.cancel()
+        fullScreenDetection?.cancel()
+        missionControlOrderTask?.cancel()
         panelSurfaceCleanup?.cancel()
         permissionTimer?.invalidate()
         commandReleaseTimer?.invalidate()
@@ -358,12 +391,15 @@ final class PultKit: NSObject, NSApplicationDelegate {
         let permission = board.system.hasAccess
         if permission != board.authorized {
             board.authorized = permission
-            if !permission {
+            if permission {
+                scheduleMissionControlOrder()
+            } else {
                 stopTap()
                 stopObservingWindow()
                 if commandSession { hide() }
             }
         }
+        if !kit.enabled(.board) && !kit.enabled(.shortcuts) { stopTap(); return }
         if permission && eventTap == nil { startTap() }
     }
 
@@ -387,7 +423,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
     }
 
     private func refreshTrackpad() {
-        guard board.gestureEnabled, let trackpad else {
+        guard kit.enabled(.board) || kit.actions.gesture != .grid, board.gestureEnabled, let trackpad else {
             lastReservedScroll = nil
             trackpad?.stop()
             if let swipe = activeSwipe { handleSwipe(.ended(swipe.direction, completed: false), device: swipe.device) }
@@ -405,6 +441,12 @@ final class PultKit: NSObject, NSApplicationDelegate {
     }
 
     private func handleSwipe(_ event: SwipeEvent, device: UInt) {
+        if palette == nil && activeSwipe == nil,kit.actions.gesture != .grid {
+            if case .ended(.up,completed:true)=event,!kit.actions.skips {
+                kit.run(kit.actions.gesture)
+            }
+            return
+        }
         if let swipe = activeSwipe, swipe.device != device { return }
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         switch event {
@@ -457,15 +499,23 @@ final class PultKit: NSObject, NSApplicationDelegate {
     }
 
     private func refreshThumbnails(includesHiddenWindows: Bool = false) {
-        guard board.thumbnailsEnabled else { board.previews.clear(); return }
+        guard kit.enabled(.board), board.thumbnailsEnabled else { board.previews.clear(); return }
         let models = board.separateDisplays ? Array(displayBoards.values) : [board]
         let cards = models.flatMap { $0.matches.map(\.space) }
         board.previews.refresh(using: board.system, cards: cards, includesHiddenWindows: includesHiddenWindows)
     }
 
     private func refreshHistory(whileBoardIsOpen: Bool = false) {
-        guard (whileBoardIsOpen || palette?.isVisible != true), !switchInProgress else { return }
+        guard kit.enabled(.board), (whileBoardIsOpen || palette?.isVisible != true), !switchInProgress else { return }
         let list = board.system.snapshot()
+        if board.syncMissionControlOrder {
+            // Reuse the history snapshot. Ordinary focus changes need no window scan.
+            let order = Dictionary(grouping: list, by: \.displayID).mapValues { $0.map(\.nativeID) }
+            if order != lastSpaceOrder {
+                lastSpaceOrder = order
+                requestMissionControlOrder()
+            }
+        }
         if let id = board.system.activeID(in: list), id != activeSpace {
             lastSpace = activeSpace
             activeSpace = id
@@ -478,10 +528,11 @@ final class PultKit: NSObject, NSApplicationDelegate {
         if window == nil, recentFocus.first?.app.processIdentifier == app.processIdentifier,
            recentFocus.first?.window != nil { return }
         let focus = AppFocus(app: app, window: window, spaceID: activeSpace)
-        let spaceID = board.system.space(of: focus, in: list)?.id ?? activeSpace
-        let resolved = AppFocus(app: app, window: window, spaceID: spaceID, windowID: board.system.windowID(for: focus))
+        let target = board.system.space(of: focus, in: list)
+        let resolved = AppFocus(app: app, window: window, spaceID: target?.id ?? activeSpace,
+                                windowID: board.system.windowID(for: focus))
         remember(resolved)
-        rememberFocusedDisplayWindow(resolved, in: list)
+        if let target { rememberFocusedDisplayWindow(resolved, in: target) }
     }
 
     private func remember(_ focus: AppFocus) {
@@ -520,9 +571,10 @@ final class PultKit: NSObject, NSApplicationDelegate {
     }
 
     private func recentAppTarget() -> AppFocus? {
-        board.system.recentAppTarget(from: recentFocus,
-                                     frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                                     activeID: activeSpace, in: board.system.snapshot())
+        if recentFocus.isEmpty { refreshHistory() }
+        return board.system.recentAppTarget(from: recentFocus,
+                                            frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                                            activeID: activeSpace, in: board.system.snapshot())
     }
 
     @objc private func openPalette() { show(allDisplays: true) }
@@ -589,7 +641,8 @@ final class PultKit: NSObject, NSApplicationDelegate {
                 requestKeyboardAccess: { [weak self] in self?.requestKeyboardAccess() },
                 updateGestures: { [weak self] in self?.refreshTrackpad() },
                 updateThumbnails: { [weak self] in self?.refreshThumbnails() },
-                updateDisplayLayout: { [weak self] in self?.changeDisplayLayout() }
+                updateDisplayLayout: { [weak self] in self?.changeDisplayLayout() },
+                updateMissionControlSync: { [weak self] in self?.updateMissionControlSync() }
             ))
             window.center()
             settingsWindow = window
@@ -600,25 +653,57 @@ final class PultKit: NSObject, NSApplicationDelegate {
         settingsWindow?.refreshSettings?()
     }
 
-    private func configureStatusMenu() {
-        let menu = NSMenu()
-        let show = NSMenuItem(title: localized("Open board"), action: #selector(openPalette), keyEquivalent: "")
-        let settings = NSMenuItem(title: localized("Settings…"), action: #selector(openSettings), keyEquivalent: ",")
-        let quit = NSMenuItem(title: localized("Quit PultKit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        show.target = self
-        settings.target = self
-        quit.target = NSApp
-        for (item, symbol) in [(show, "square.grid.3x3"), (settings, "gearshape"),
-                               (quit, "rectangle.portrait.and.arrow.right")] {
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            item.image?.isTemplate = true
-            menu.addItem(item)
+    private func configureToolkit() {
+        kit.openGrid = { [weak self] in self?.openPalette() }
+        kit.openSettings = { [weak self] in self?.openSettings() }
+        kit.profiles.capture = { [weak self] in
+            guard let self else { return Workspace(layouts: [:], separate: false) }
+            let layout = DisplayLayout(placements: board.placements, zoom: board.gridZoom.rawValue,
+                                       openCardsCollapsed: board.openCardsCollapsed)
+            return Workspace(layouts: board.separateDisplays ? displayLayouts.profile : ["shared": layout],
+                             separate: board.separateDisplays)
         }
-        statusItem?.menu = menu
+        kit.profiles.restore = { [weak self] profile in
+            guard let self, kit.enabled(.board), profile.valid else { return false }
+            if profile.separate {
+                guard displayLayouts.apply(profile.layouts) else { return false }
+            } else if let shared = profile.layouts["shared"] {
+                guard board.applyProfile(shared) else { return false }
+            }
+            board.separateDisplays = profile.separate
+            changeDisplayLayout()
+
+            return true
+        }
+        kit.actions.conflicts = { [weak self] key in
+            guard let self else { return true }
+            return board.boardShortcut.matches(code: key.code,flags: CGEventFlags(rawValue:key.flags))
+                || (board.placements.compactMap(\.shortcut)+displayLayouts.allShortcuts).contains { $0.matches(key) }
+        }
+        kit.changed = { [weak self] in
+            guard let self else { return }
+            if !kit.enabled(.board) {
+                hide()
+                stopObservingWindow()
+                board.previews.clear()
+                displayRestore?.cancel()
+                fullScreenDetection?.cancel()
+                missionControlOrderTask?.cancel()
+            } else if board.separateDisplays && displayBoards.isEmpty {
+                refreshDisplayBoards()
+            }
+            cancelShortcutHint()
+            refreshTrackpad()
+            refreshAccess()
+            refreshHistory()
+        }
+        if let button = statusItem?.button { kit.start(button) }
     }
 
     private func show(allDisplays: Bool = false, focusDisplay: String? = nil, resetSelection: Bool = true,
-                      swipeOpacity: CGFloat? = nil) {
+                      swipeOpacity: CGFloat? = nil, showsBackdrop: Bool = true) {
+        guard kit.enabled(.board) else { return }
+        kit.popover.close()
         guard !switchInProgress else { return }
         cancelShortcutHint()
         activeSwipe = nil
@@ -639,6 +724,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
                 let panel = displayPalettes[id] ?? makePalette(for: model)
                 displayPalettes[id] = panel
                 if resetSelection && !panel.isVisible { resetPalette(model) }
+                panel.showsBackdrop = showsBackdrop
                 panel.setPresentationOpacity(swipeOpacity ?? 1)
                 resizePalette(panel, on: monitor)
                 panel.orderFrontRegardless()
@@ -650,6 +736,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
             board.refresh(recentWindows: recentFocus.compactMap(\.windowID))
             let panel = sharedPalette ?? makePalette(for: board)
             sharedPalette = panel
+            panel.showsBackdrop = showsBackdrop
             panel.setPresentationOpacity(swipeOpacity ?? 1)
             resizePalette(panel, on: screen)
             if swipeOpacity == nil { panel.makeKeyAndOrderFront(nil) }
@@ -694,13 +781,9 @@ final class PultKit: NSObject, NSApplicationDelegate {
             },
             close: { [weak self] in self?.hide() },
             enableKeyboard: { [weak self] in self?.setKeyboard(true) },
-            openSettings: { [weak self] in self?.openSettings() },
             focusForShortcutRecording: { [weak self, weak panel] in
                 self?.shortcutSequence.cancel()
                 panel?.makeKey()
-            },
-            applyMissionControlOrder: { [weak self, weak panel] in
-                if let panel { self?.applyMissionControlOrder(from: panel) }
             },
             updatePanelLayout: { [weak self, weak panel] refreshPreviews in
                 guard let panel else { return }
@@ -730,47 +813,90 @@ final class PultKit: NSObject, NSApplicationDelegate {
             guard let self, let panel, panel.isVisible, let screen = panel.screen else { return }
             self.resizePalette(panel, on: screen)
             if refreshPreviews { self.refreshThumbnails(includesHiddenWindows: true) }
+            self.scheduleMissionControlOrder()
         }
     }
 
-    private func applyMissionControlOrder(from panel: Palette) {
-        guard !switchInProgress, let model = panel.board, let screen = panel.screen,
-              let display = board.system.displayID(screen) else { return }
-        guard board.system.hasAccess else {
-            model.status = localized("PultKit needs permission to switch Spaces.")
-            return
+    private func updateMissionControlSync() {
+        board.missionControlOrderStatus = nil
+        if board.syncMissionControlOrder {
+            requestMissionControlOrder()
+        } else {
+            missionControlOrderPending = false
+            lastSpaceOrder.removeAll()
+            missionControlOrderTask?.cancel()
         }
+    }
+
+    private func requestMissionControlOrder() {
+        guard kit.enabled(.board) else { return }
+        guard board.syncMissionControlOrder else { return }
+        missionControlOrderPending = true
+        scheduleMissionControlOrder()
+    }
+
+    private var canApplyMissionControlOrder: Bool {
+        board.syncMissionControlOrder && board.authorized && !switchInProgress && !commandSession &&
+            displayUpdate == nil && displayRestore == nil && !dragFeedback.isDragging &&
+            !visiblePalettes.contains { $0.board?.editing == true }
+    }
+
+    private func scheduleMissionControlOrder() {
+        guard kit.enabled(.board) else { return }
+        guard missionControlOrderPending, missionControlOrderTask == nil, canApplyMissionControlOrder else { return }
+        missionControlOrderTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard let self else { return }
+            defer {
+                self.missionControlOrderTask = nil
+                self.scheduleMissionControlOrder()
+            }
+            guard !Task.isCancelled, self.canApplyMissionControlOrder else { return }
+            self.missionControlOrderPending = false
+            await self.syncMissionControlOrder()
+        }
+    }
+
+    private func syncMissionControlOrder() async {
         if UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "mru-spaces") == true {
-            model.status = localized("Turn off automatic Space rearrangement in Desktop & Dock first.")
+            board.missionControlOrderStatus = localized("Turn off automatic Space rearrangement in Desktop & Dock first.")
             return
         }
-        model.refresh(recentWindows: recentFocus.compactMap(\.windowID))
-        let current = board.system.missionControlOrder(on: display)
-        let available = Set(current)
-        var seen = Set<Int>()
-        let pinned = model.placements.sorted(by: { $0.cell < $1.cell }).compactMap { placement -> Int? in
-            guard let target = model.pinnedTargets[placement.spaceID], target.displayID == display,
-                  available.contains(target.nativeID), seen.insert(target.nativeID).inserted else { return nil }
-            return target.nativeID
-        }
-        guard pinned.count >= 2 else {
-            model.status = localized("Pin at least two different Spaces on this display.")
-            return
-        }
-        // Keep the slots of unpinned Spaces fixed.
-        var orderedPins = pinned.makeIterator()
-        let desired = current.map { seen.contains($0) ? (orderedPins.next() ?? $0) : $0 }
-        guard desired != current else {
-            model.status = localized("Mission Control already matches this grid.")
-            return
+        board.missionControlOrderStatus = nil
+        let displays = board.system.displays.map(\.id)
+        let models = board.separateDisplays ? displays.compactMap { displayBoards[$0] } : [board]
+        guard models.contains(where: { !$0.placements.isEmpty }) else { return }
+        let native = board.system.snapshot()
+        let windows = board.system.openWindows(in: native)
+        let recent = recentFocus.compactMap(\.windowID)
+        for model in models {
+            model.refresh(recentWindows: recent, nativeSpaces: native, openWindows: windows)
         }
         switchInProgress = true
-        Task { @MainActor in
-            let applied = await board.system.applyMissionControlOrder(desired, startingAt: current, on: display)
+        defer {
             switchInProgress = false
-            model.refresh(recentWindows: recentFocus.compactMap(\.windowID))
-            model.status = localized(applied ? "Mission Control order applied." : "macOS did not confirm the requested Space order.")
             runPendingShortcut()
+        }
+        for display in displays {
+            guard !Task.isCancelled else { return }
+            if pendingShortcut != nil || displayUpdate != nil {
+                requestMissionControlOrder()
+                return
+            }
+            guard let model = board.separateDisplays ? displayBoards[display] : board else { continue }
+            let current = board.system.missionControlOrder(on: display)
+            let desired = model.missionControlOrder(from: current, on: display)
+            lastSpaceOrder[display] = current
+            guard desired != current else { continue }
+            let applied = await board.system.applyMissionControlOrder(desired, startingAt: current, on: display)
+            guard !Task.isCancelled else { return }
+            if applied {
+                lastSpaceOrder[display] = desired
+            } else {
+                // A failed move should not cause retries on every application activation.
+                lastSpaceOrder[display] = board.system.missionControlOrder(on: display)
+                board.missionControlOrderStatus = localized("macOS did not confirm the requested Space order.")
+            }
         }
     }
 
@@ -791,9 +917,10 @@ final class PultKit: NSObject, NSApplicationDelegate {
             let height = min(visible.height - 44, max(430, min(780, desiredHeight)))
             frame = CGRect(x: visible.midX - width / 2, y: visible.midY - height / 2, width: width, height: height)
         }
-        panel.updateSurface(fillsDisplay: fillsDisplay, blur: board.blurBackground)
+        let blur = board.blurBackground && panel.showsBackdrop
+        panel.updateSurface(fillsDisplay: fillsDisplay, blur: blur)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
-        panel.updateBackground(on: screen, enabled: board.blurBackground && !fillsDisplay)
+        panel.updateBackground(on: screen, enabled: blur && !fillsDisplay)
     }
 
     private func startOutsideClickMonitoring() {
@@ -838,14 +965,13 @@ final class PultKit: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func hide(preservingShortcutPrefix: Bool = false) {
+    private func endBoardInteraction(preservingShortcutPrefix: Bool) {
         if !preservingShortcutPrefix { shortcutSequence.cancel() }
         cancelShortcutHint(preservingSequence: preservingShortcutPrefix)
-        let panels = visiblePalettes
         activeSwipe = nil
         swipeAnimation = nil
         clearExternalDrop()
-        if !panels.isEmpty { board.previews.cancelCapture() }
+        board.previews.cancelCapture()
         commandSession = false
         commandReleaseTimer?.invalidate()
         commandReleaseTimer = nil
@@ -857,12 +983,17 @@ final class PultKit: NSObject, NSApplicationDelegate {
         quickReturn = nil
         showsAllDisplays = false
         stopOutsideClickMonitoring()
-        for panel in panels {
-            panel.board?.recording = nil
-            panel.orderOut(nil)
-        }
-        if !panels.isEmpty { schedulePanelSurfaceCleanup() }
+        for panel in allPalettes { panel.board?.recording = nil }
+    }
+
+    private func hide(preservingShortcutPrefix: Bool = false) {
+        let panels = allPalettes
+        let wasVisible = panels.contains(where: \.isVisible)
+        endBoardInteraction(preservingShortcutPrefix: preservingShortcutPrefix)
+        for panel in panels { panel.orderOut(nil) }
+        if wasVisible { schedulePanelSurfaceCleanup() }
         restoreDisplaysIfIdle()
+        scheduleMissionControlOrder()
     }
 
     private func droppedOutsideBoard(_ id: String, from panel: Palette) {
@@ -880,7 +1011,10 @@ final class PultKit: NSObject, NSApplicationDelegate {
 
     private func clearExternalDrop() {
         updateDropHighlight(board: nil, target: nil)
-        if dragFeedback.isDragging { dragFeedback.hide() }
+        if dragFeedback.isDragging {
+            dragFeedback.hide()
+            scheduleMissionControlOrder()
+        }
     }
 
     private func updateDropHighlight(board: Board?, target: BoardDropTarget?) {
@@ -911,7 +1045,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
             updateDropHighlight(board: nil, target: nil)
             return
         }
-        if case .cell(let cell) = drop, !model.canPinTransferredSpace(space, to: cell) {
+        if case .cell(let cell) = drop, !model.canPinTransferredSpace(space, to: cell, asWindow: panel.board?.needsWindowPin(space) == true) {
             updateDropHighlight(board: nil, target: nil)
             return
         }
@@ -922,9 +1056,10 @@ final class PultKit: NSObject, NSApplicationDelegate {
         guard !switchInProgress, let space = model.spaces.first(where: { $0.id == id }),
               space.displayID != display else { return }
         let destination = displayBoards[display]
+        let asWindow = model.needsWindowPin(space)
         var replacingHiddenPin: String?
         if case .cell(let cell) = drop {
-            guard destination?.canPinTransferredSpace(space, to: cell) == true else {
+            guard destination?.canPinTransferredSpace(space, to: cell, asWindow: asWindow) == true else {
                 model.status = localized("Choose an empty cell on the destination display.")
                 return
             }
@@ -946,7 +1081,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
                 let saved: Bool
                 if model.displayID != nil {
                     saved = displayLayouts.recordManualMove(from: space, of: moved, to: display, drop: drop,
-                        connected: Set(board.system.displays.map(\.id)), replacingHiddenPin: replacingHiddenPin)
+                        connected: Set(board.system.displays.map(\.id)), replacingHiddenPin: replacingHiddenPin, asWindow: asWindow)
                 } else {
                     board.keepPlacement(of: id, afterMoving: moved)
                     saved = true
@@ -964,6 +1099,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
                 } else {
                     board.refresh(recentWindows: recentFocus.compactMap(\.windowID))
                 }
+                if saved { requestMissionControlOrder() }
                 refreshThumbnails()
             } catch {
                 switchInProgress = false
@@ -974,45 +1110,57 @@ final class PultKit: NSObject, NSApplicationDelegate {
     }
 
     private func choose(_ id: String, from model: Board? = nil, allowsMissionControl: Bool = false,
-                        showsFailure: Bool = true, preservingShortcutPrefix: Bool = false) {
+                        showsFailure: Bool = true, preservingShortcutPrefix: Bool = false, target resolvedTarget: Space? = nil) {
         guard !switchInProgress else { return }
         let model = model ?? navigationBoard
         let allDisplays = showsAllDisplays
         model.status = nil
-        guard board.system.hasAccess else {
-            model.status = localized("PultKit needs permission to switch Spaces.")
+        let target = resolvedTarget ?? model.target(for: id)
+        let application = target.flatMap { model.canOpenApplication(for: $0, cardID: id) ? $0.app : nil }
+        let permissionMessage = localized("PultKit needs permission to switch Spaces.")
+        let hasAccess = board.system.hasAccess
+        guard application != nil || hasAccess else {
+            model.status = permissionMessage
             if showsFailure { show(allDisplays: allDisplays, focusDisplay: model.displayID) }
             return
         }
-        let target = model.target(for: id)
         if target == nil, id.hasPrefix("pin:") || id.hasPrefix("app:") {
             model.status = localized("This Space is currently unavailable.")
             if showsFailure { show(allDisplays: allDisplays, focusDisplay: model.displayID) }
             return
         }
         let destinationID = target?.id ?? id
-        let windowTarget = target?.windowTarget
+        let focus = target?.activationFocus
         switchInProgress = true
-        hide(preservingShortcutPrefix: preservingShortcutPrefix)
+        endBoardInteraction(preservingShortcutPrefix: preservingShortcutPrefix)
+        for panel in visiblePalettes { panel.setPresentationOpacity(1) }
         Task { @MainActor in
             defer { runPendingShortcut() }
             let failure: String?
-            if let windowTarget {
-                failure = await board.system.activate(windowTarget, allowsMissionControl: allowsMissionControl)
-                    ? nil : localized("This Space is currently unavailable.")
+            if hasAccess, let focus {
+                let success = await board.system.activateQuickly(focus, selection: allowsMissionControl ? .card : .shortcut)
+                failure = success ? nil : localized("This Space is currently unavailable.")
+            } else if let application, await board.system.openApplication(application) {
+                failure = nil
+            } else if !hasAccess {
+                failure = permissionMessage
+            } else if let target, await board.system.activateDesktop(target, recent: recentFocus) {
+                failure = nil
             } else {
                 failure = await board.system.activate(destinationID, allowsMissionControl: allowsMissionControl)
             }
+            // Keep the backdrop until macOS confirms focus, then remove both in the same turn.
             hide(preservingShortcutPrefix: preservingShortcutPrefix)
             switchInProgress = false
             model.status = failure
-            if failure == nil, windowTarget == nil, activeSpace != destinationID {
+            if failure == nil, application == nil, target?.windowTarget == nil, activeSpace != destinationID {
                 lastSpace = activeSpace
                 activeSpace = destinationID
             }
             if failure == nil { refreshHistory() }
             if failure != nil, showsFailure, pendingShortcut == nil {
-                show(allDisplays: allDisplays, focusDisplay: model.displayID)
+                show(allDisplays: allDisplays, focusDisplay: model.displayID, showsBackdrop: false)
+                model.status = failure
                 model.selectSpace(id)
             }
         }
@@ -1055,10 +1203,9 @@ final class PultKit: NSObject, NSApplicationDelegate {
             navigationBoard.stepTab(backward: backward)
             return
         }
-        refreshHistory()
         commandSession = true
         // Recover a missed modifier-up event only during an active switcher session.
-        commandReleaseTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        commandReleaseTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 if !CGEventSource.flagsState(.combinedSessionState).contains(.maskCommand) {
                     self?.finishCommandSession()
@@ -1069,7 +1216,8 @@ final class PultKit: NSObject, NSApplicationDelegate {
             showCommandPalette(backward: true)
         } else {
             quickReturn = recentAppTarget()
-            paletteTimer = Timer.scheduledTimer(withTimeInterval: 0.18, repeats: false) { [weak self] _ in
+            let delay = TimeInterval(Self.switcherHoldMilliseconds) / 1000
+            paletteTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.showCommandPalette() }
             }
         }
@@ -1092,12 +1240,12 @@ final class PultKit: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func returnToApp(_ target: AppFocus) {
+    private func returnToApp(_ target: AppFocus, shortcut: Bool = false) {
         guard !switchInProgress else { return }
-        hide()
         switchInProgress = true
+        hide(preservingShortcutPrefix: shortcut)
         Task { @MainActor in
-            _ = await board.system.activate(target)
+            _ = await board.system.activateQuickly(target, selection: shortcut ? .shortcut : .recent)
             switchInProgress = false
             refreshHistory()
             runPendingShortcut()
@@ -1105,21 +1253,35 @@ final class PultKit: NSObject, NSApplicationDelegate {
     }
 
     private func openShortcut(_ shortcut: Shortcut) {
-        guard board.spaceShortcutsEnabled else { return }
+        if let action = kit.actions.active.first(where: { $0.value.matches(shortcut) })?.key {
+            kit.run(action)
+            return
+        }
+        guard kit.enabled(.board), board.spaceShortcutsEnabled else { return }
         if switchInProgress {
             pendingShortcut = shortcut
             return
         }
         let native = board.system.snapshot()
-        let display = board.separateDisplays ? focusedDisplay(in: native) : nil
-        for model in boardsForShortcuts(focusedDisplay: display) {
-            guard let pin = model.placements.first(where: { $0.shortcut?.matches(shortcut) == true }),
-                  let binding = pin.shortcut else { continue }
-            model.refresh(recentWindows: recentFocus.compactMap(\.windowID), onlyWindowFor: binding, nativeSpaces: native)
-            if model.target(for: pin.selectionID) != nil {
-                choose(pin.selectionID, from: model, showsFailure: false, preservingShortcutPrefix: true)
-                return
+        // Only ambiguous bindings need an AX lookup to prioritize the focused display.
+        var matches = boardsForShortcuts(focusedDisplay: nil).compactMap { model in
+            model.placements.first { $0.shortcut?.matches(shortcut) == true }.map { (model, $0) }
+        }
+        if matches.count > 1, let display = focusedDisplay(in: native),
+           let index = matches.firstIndex(where: { $0.0.displayID == display }) {
+            matches.swapAt(0, index)
+        }
+        let recent = recentFocus.compactMap(\.windowID)
+        for (model, pin) in matches {
+            guard let target = model.shortcutTarget(for: pin, nativeSpaces: native, recentWindows: recent)
+            else { continue }
+            if let focus = target.activationFocus {
+                returnToApp(focus, shortcut: true)
+            } else {
+                // A desktop has no application window to reopen.
+                choose(pin.selectionID, from: model, showsFailure: false, preservingShortcutPrefix: true, target: target)
             }
+            return
         }
     }
 
@@ -1136,6 +1298,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
             openShortcut(shortcut)
         }
         restoreDisplaysIfIdle()
+        scheduleMissionControlOrder()
     }
 
     func captureSpaceShortcut(_ event: NSEvent, board: Board?) -> Bool {
@@ -1258,14 +1421,14 @@ final class PultKit: NSObject, NSApplicationDelegate {
             return false
         }
         guard event.getIntegerValueField(.eventSourceUserData) != Spaces.navigationEventTag else { return false }
-        if type == .scrollWheel { return reserveTrackpadScroll(event) }
+        if type == .scrollWheel { return kit.enabled(.board) && reserveTrackpadScroll(event) }
         let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
         let flags = event.flags.intersection(Shortcut.mask)
         if type == .flagsChanged {
-            updateShortcutHintModifiers(flags)
             if (code == 54 || code == 55), !flags.contains(.maskCommand) {
                 DispatchQueue.main.async { [weak self] in self?.finishCommandSession() }
             }
+            updateShortcutHintModifiers(flags)
             return false
         }
         if type == .keyUp {
@@ -1274,7 +1437,6 @@ final class PultKit: NSObject, NSApplicationDelegate {
                 controlTabIsDown = false
                 DispatchQueue.main.async { [weak self] in
                     guard let self, !self.switchInProgress else { return }
-                    self.refreshHistory()
                     if let target = self.recentAppTarget() { self.returnToApp(target) }
                 }
                 return true
@@ -1283,6 +1445,9 @@ final class PultKit: NSObject, NSApplicationDelegate {
                 tabIsDown = false
                 repeatTimer?.invalidate()
                 repeatTimer = nil
+                if !flags.contains(.maskCommand) {
+                    DispatchQueue.main.async { [weak self] in self?.finishCommandSession() }
+                }
                 return true
             }
             return false
@@ -1290,11 +1455,17 @@ final class PultKit: NSObject, NSApplicationDelegate {
         guard type == .keyDown else { return false }
         let repeats = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         if repeats, consumedShortcutKeys.contains(code) { return true }
+        if kit.actions.recording != nil {
+            if !repeats { kit.actions.record(event, code:code) }
+            consumedShortcutKeys.insert(code)
+            return true
+        }
+        if kit.actions.skips { return false }
         if board.recordingBoardShortcut || (NSApp.keyWindow as? Palette)?.board?.recording != nil {
             cancelShortcutHint()
             return captureGlobalShortcut(event, code: code, repeats: repeats)
         }
-        if code == 53, shortcutHintPanel?.isVisible == true || shortcutHintTimeout != nil {
+        if code == 53, shortcutHintPanel?.isVisible == true || shortcutHintTimeout != nil || shortcutSequencePending {
             cancelShortcutHint()
             consumedShortcutKeys.insert(code)
             return true
@@ -1303,13 +1474,13 @@ final class PultKit: NSObject, NSApplicationDelegate {
             if !repeats { DispatchQueue.main.async { [weak self] in self?.hide() } }
             return true
         }
-        if board.boardShortcutEnabled, board.boardShortcut.matches(code: code, flags: flags) {
+        if kit.enabled(.board), kit.enabled(.shortcuts), board.boardShortcutEnabled, board.boardShortcut.matches(code: code, flags: flags) {
             cancelShortcutHint()
             shortcutSequence.cancel()
             if !repeats { DispatchQueue.main.async { [weak self] in self?.show() } }
             return true
         }
-        if board.keyboardEnabled, code == 48, flags == [.maskCommand] || flags == [.maskCommand, .maskShift] {
+        if kit.enabled(.board), kit.enabled(.shortcuts), board.keyboardEnabled, code == 48, flags == [.maskCommand] || flags == [.maskCommand, .maskShift] {
             cancelShortcutHint()
             shortcutSequence.cancel()
             if !repeats {
@@ -1334,12 +1505,12 @@ final class PultKit: NSObject, NSApplicationDelegate {
             }
             return true
         }
-        if !repeats, board.spaceShortcutsEnabled, handleSpaceShortcut(code: code, flags: flags) {
+        if !repeats, kit.enabled(.shortcuts), handleSpaceShortcut(code: code, flags: flags) {
             consumedShortcutKeys.insert(code)
             return true
         }
         if !repeats { cancelShortcutHint() }
-        if board.controlTabEnabled, code == 48, flags == .maskControl {
+        if kit.enabled(.board), kit.enabled(.shortcuts), board.controlTabEnabled, code == 48, flags == .maskControl {
             if !repeats { controlTabIsDown = true }
             return true
         }
@@ -1375,7 +1546,7 @@ extension PultKit {
         cancelShortcutHint()
         clearExternalDrop()
         let current = Set(board.system.displays.map(\.id))
-        if board.separateDisplays {
+        if kit.enabled(.board),board.separateDisplays {
             for id in connectedDisplays.subtracting(current) {
                 displayLayouts.rememberDisconnected(id, targets: observedPins.removeValue(forKey: id) ?? [])
                 displayPalettes.removeValue(forKey: id)?.orderOut(nil)
@@ -1384,12 +1555,23 @@ extension PultKit {
             returningDisplays.formUnion(current.subtracting(connectedDisplays))
             returningDisplays.formIntersection(current)
         }
+        newDisplays.formUnion(current.subtracting(connectedDisplays))
+        newDisplays.formIntersection(current)
         connectedDisplays = current
         displayUpdate?.cancel()
         displayUpdate = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(750))
             guard let self, !Task.isCancelled else { return }
             self.displayUpdate = nil
+            let added = self.newDisplays
+            self.newDisplays.removeAll()
+            if !added.isEmpty, self.kit.enabled(.displays), self.kit.displays.automatic {
+                self.kit.displays.applyProfile()
+            }
+            for id in added {
+                self.kit.actions.fire(.display, self.board.system.screen(for:id)?.localizedName ?? id)
+            }
+            guard self.kit.enabled(.board) else { return }
             if !self.switchInProgress, self.palette != nil || self.showsAllDisplays {
                 self.show(allDisplays: self.showsAllDisplays, focusDisplay: self.palette?.board?.displayID,
                           resetSelection: false)
@@ -1397,24 +1579,31 @@ extension PultKit {
                 self.refreshDisplayBoards()
             }
             self.restoreDisplaysIfIdle()
+            self.requestMissionControlOrder()
         }
     }
 
     private func changeDisplayLayout() {
         hide()
-        if board.separateDisplays {
+        displayBoards.removeAll()
+        displayPalettes.removeAll()
+        fullScreenDetection?.cancel()
+        fullScreenDetection = nil
+        if kit.enabled(.board), board.separateDisplays {
             connectedDisplays = Set(board.system.displays.map(\.id))
-            refreshDisplayBoards()
+            let native = board.system.snapshot()
+            knownFullScreenSpaces = Set(native.filter { $0.fullscreenTileCount != nil && $0.windowID != nil }.map(\.id))
+            refreshDisplayBoards(nativeSpaces: native)
         } else {
+            knownFullScreenSpaces.removeAll()
             returningDisplays.removeAll()
             observedPins.removeAll()
-            displayPalettes.removeAll()
-            displayBoards.removeAll()
         }
+        requestMissionControlOrder()
     }
 
     private func refreshDisplayBoards(nativeSpaces: [Space]? = nil) {
-        guard board.separateDisplays else { return }
+        guard kit.enabled(.board),board.separateDisplays else { return }
         let displays = board.system.displays.map(\.id)
         guard let primary = displays.first else { return }
         let native = nativeSpaces ?? board.system.snapshot()
@@ -1448,10 +1637,36 @@ extension PultKit {
                     self.rememberPins(on: id)
                     return true
                 }
+                model.gridDidChange = { [weak self] in
+                    self?.reconcileGridEdits()
+                    self?.requestMissionControlOrder()
+                }
                 displayBoards[id] = model
             }
             model.refresh(recentWindows: recent, nativeSpaces: native, openWindows: windows, cardOwners: cardOwners)
             rememberPins(on: id)
+        }
+        refreshConnectedPinnedApps()
+    }
+
+    private func reconcileGridEdits() {
+        let displays = board.system.displays.map(\.id)
+        let live = displayBoards.values.flatMap(\.spaces)
+        let owners = displayLayouts.reconcileConnectedGrids(on: displays, for: live)
+        for (id, model) in displayBoards {
+            model.useSavedPlacements(displayLayouts.layout(for: id).placements, owners: owners)
+        }
+        refreshConnectedPinnedApps()
+        for id in displays { rememberPins(on: id) }
+    }
+
+    private func refreshConnectedPinnedApps() {
+        let models = displayBoards.values
+        let bundles = Set(models.flatMap { $0.placements.filter { $0.kind != .window }.compactMap(\.bundleID) })
+        let windows = Set(models.flatMap { $0.placements.filter { $0.kind == .window }.compactMap(\.windowIdentity) })
+        for model in models {
+            let local = model.placements.filter { $0.kind == .window }.compactMap(\.windowIdentity)
+            model.useConnectedPinnedApps(bundles, otherWindows: windows.subtracting(local))
         }
     }
 
@@ -1460,10 +1675,9 @@ extension PultKit {
         observedPins[id] = model.placements.compactMap { model.pinnedTargets[$0.spaceID] }
     }
 
-    private func rememberFocusedDisplayWindow(_ focus: AppFocus, in native: [Space]) {
+    private func rememberFocusedDisplayWindow(_ focus: AppFocus, in space: Space) {
         guard board.separateDisplays, Set(board.system.displays.map(\.id)) == connectedDisplays,
-              let bundle = focus.app.bundleIdentifier, let windowID = focus.windowID,
-              let space = board.system.space(of: focus, in: native) else { return }
+              let bundle = focus.app.bundleIdentifier, let windowID = focus.windowID else { return }
         let display = space.displayID
         let target = Space(id: space.id, nativeID: space.nativeID, displayID: display,
                            displayName: space.displayName, ordinal: space.ordinal, name: space.name,
@@ -1472,7 +1686,7 @@ extension PultKit {
         for id in Array(observedPins.keys) where id != display {
             observedPins[id]?.removeAll { $0.windowIdentity == identity }
         }
-        if displayBoards[display]?.placements.contains(where: { $0.bundleID == bundle }) == true {
+        if displayBoards[display]?.placements.contains(where: { $0.kind != .window && $0.bundleID == bundle }) == true {
             observedPins[display, default: []].removeAll { $0.bundleID == bundle }
             observedPins[display, default: []].append(target)
         }
@@ -1489,16 +1703,29 @@ extension PultKit {
 
     private func handleSpaceShortcut(code: UInt16, flags: CGEventFlags) -> Bool {
         let models = board.separateDisplays ? Array(displayBoards.values) : [board]
-        let bindings = models.lazy.flatMap { $0.placements.lazy.compactMap(\.shortcut) }
+        guard !flags.intersection([.maskCommand, .maskAlternate, .maskControl]).isEmpty else {
+            shortcutSequence.cancel()
+            return false
+        }
+        let enabledModels = kit.enabled(.board) && board.spaceShortcutsEnabled ? models : []
         let guides = canShowShortcutHint
-        switch shortcutSequence.receive(code: code, flags: flags, at: .now, bindings: bindings, defersSingle: guides) {
+        let boardKeys = enabledModels.lazy.flatMap { $0.placements.lazy.compactMap(\.shortcut) }
+        let action: SpaceShortcutSequence.Action
+        if kit.actions.bindings.isEmpty {
+            action = shortcutSequence.receive(code: code, flags: flags, at: .now, bindings: boardKeys, defersSingle: guides)
+        } else {
+            action = shortcutSequence.receive(code: code, flags: flags, at: .now,
+                bindings: Array(boardKeys) + kit.actions.active.values, defersSingle: guides)
+        }
+        switch action {
         case .unhandled:
             return false
         case .waitForSecond(let stroke):
             if guides {
                 shortcutHintTimeout?.cancel()
                 shortcutHintTimeout = nil
-                scheduleShortcutHint(.firstStroke(stroke), delay: .zero)
+                // Filter an existing guide immediately. A quick chord should never build one.
+                scheduleShortcutHint(.firstStroke(stroke))
             }
             return true
         case .activate(let binding):
@@ -1508,8 +1735,13 @@ extension PultKit {
         }
     }
 
+    private var shortcutSequencePending: Bool {
+        if case .firstStroke = shortcutHintFilter { return true }
+        return false
+    }
+
     private var canShowShortcutHint: Bool {
-        board.shortcutHintsEnabled && board.spaceShortcutsEnabled && !board.recordingBoardShortcut &&
+        kit.enabled(.shortcuts) && !kit.actions.skips && board.shortcutHintsEnabled && (board.spaceShortcutsEnabled || !kit.actions.active.isEmpty) && !board.recordingBoardShortcut &&
             !switchInProgress && !commandSession && palette == nil
     }
 
@@ -1529,18 +1761,18 @@ extension PultKit {
             if flags.isEmpty {
                 hideShortcutHintPanel()
             } else if shortcutHintPanel?.isVisible != true, shortcutHintPresentation == nil, let filter = shortcutHintFilter {
-                scheduleShortcutHint(filter, delay: .milliseconds(130))
+                scheduleShortcutHint(filter)
             }
             return
         }
         let filter = ShortcutHintFilter.modifiers(flags)
         guard filter != shortcutHintFilter else { return }
         let models = board.separateDisplays ? Array(displayBoards.values) : [board]
-        guard !flags.isEmpty, models.contains(where: { model in
+        guard !flags.isEmpty, kit.actions.active.values.contains(where:filter.includes) || (kit.enabled(.board) && board.spaceShortcutsEnabled && models.contains(where: { model in
             model.placements.contains { $0.shortcut.map(filter.includes) == true }
-        }) else { cancelShortcutHint(); return }
+        })) else { cancelShortcutHint(); return }
         // Most ordinary shortcuts and ⌘Tab are entered before this delay expires.
-        scheduleShortcutHint(filter, delay: .milliseconds(130))
+        scheduleShortcutHint(filter)
     }
 
     private func finishShortcutAfterRelease() {
@@ -1555,7 +1787,8 @@ extension PultKit {
         }
     }
 
-    private func scheduleShortcutHint(_ filter: ShortcutHintFilter, delay: Duration) {
+    private func scheduleShortcutHint(_ filter: ShortcutHintFilter) {
+        let delay: Duration = shortcutHintPanel?.isVisible == true ? .zero : .milliseconds(Self.switcherHoldMilliseconds)
         shortcutHintFilter = filter
         shortcutHintPresentation?.cancel()
         shortcutHintPresentation = Task { @MainActor [weak self] in
@@ -1573,10 +1806,17 @@ extension PultKit {
             shortcutHintScreen = display.flatMap { board.system.screen(for: $0) } ?? NSScreen.main
             if board.separateDisplays { refreshDisplayBoards(nativeSpaces: native) }
             else { board.refresh(recentWindows: recentFocus.compactMap(\.windowID), nativeSpaces: native) }
-            for model in boardsForShortcuts(focusedDisplay: display) {
+            for (action, binding) in kit.actions.active.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+                let key = "command-" + action.id
+                let pin = Placement(spaceID:key, bundleID:nil, name:action.name, cell:Cell(row:0,column:0),shortcut:binding)
+                let item = Space(id:key,nativeID:0,displayID:"",displayName:"PultKit",ordinal:0,name:action.name,
+                                 app:nil,bundleID:nil,current:false,previewSymbol:action.tool.symbol)
+                shortcutHintCandidates.append(.init(placement:pin,shortcut:binding,space:item))
+            }
+            for model in boardsForShortcuts(focusedDisplay: display) where kit.enabled(.board) && board.spaceShortcutsEnabled {
                 for placement in model.placements.sorted(by: { $0.cell < $1.cell }) {
                     guard let shortcut = placement.shortcut else { continue }
-                    let space = model.pinnedTargets[placement.spaceID]
+                    let space = model.shortcutPreview(for: placement)
                     let candidate = ShortcutHint.Candidate(placement: placement, shortcut: shortcut, space: space)
                     if let index = shortcutHintCandidates.firstIndex(where: { $0.shortcut.matches(shortcut) }) {
                         if shortcutHintCandidates[index].space == nil, space != nil { shortcutHintCandidates[index] = candidate }
@@ -1664,7 +1904,53 @@ extension PultKit {
         displayLayouts.replaceDesktop(id, with: moved)
     }
 
+    private func scheduleFullScreenRestore() {
+        guard kit.enabled(.board) else { return }
+        guard board.separateDisplays, !switchInProgress else { return }
+        fullScreenDetection?.cancel()
+        fullScreenDetection = Task { @MainActor [weak self] in
+            // Let macOS finish assigning the new Space its window and display.
+            try? await Task.sleep(for: .milliseconds(200))
+            guard let self, !Task.isCancelled else { return }
+            self.fullScreenDetection = nil
+            await self.restoreNewFullScreenSpace()
+        }
+    }
+
+    private func restoreNewFullScreenSpace() async {
+        guard board.separateDisplays else { return }
+        let native = board.system.snapshot()
+        let fullScreen = native.filter { $0.fullscreenTileCount != nil && $0.windowID != nil }
+        let newSpaces = fullScreen.filter { !knownFullScreenSpaces.contains($0.id) }
+        knownFullScreenSpaces = Set(fullScreen.map(\.id))
+        guard !switchInProgress, palette == nil, displayUpdate == nil, board.authorized,
+              let front = NSWorkspace.shared.frontmostApplication else { return }
+        let candidates = newSpaces.filter { $0.current && $0.app?.processIdentifier == front.processIdentifier }
+        let activeID = board.system.activeID(in: native)
+        guard let candidate = candidates.first(where: { $0.id == activeID }) ?? (candidates.count == 1 ? candidates.first : nil),
+              let destination = displayLayouts.fullScreenDestination(for: candidate, in: native, connected: connectedDisplays)
+        else { return }
+        if destination == candidate.displayID {
+            displayLayouts.rememberFullScreenWindow(candidate, on: destination)
+            requestMissionControlOrder()
+            return
+        }
+        switchInProgress = true
+        defer {
+            switchInProgress = false
+            refreshHistory()
+            runPendingShortcut()
+        }
+        guard let moved = try? await board.system.moveToDisplay(candidate, displayID: destination) else { return }
+        displayLayouts.rememberFullScreenWindow(moved, on: destination)
+        requestMissionControlOrder()
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == front.processIdentifier {
+            _ = await board.system.focusMovedSpace(moved)
+        }
+    }
+
     private func restoreDisplaysIfIdle() {
+        guard kit.enabled(.board) else { return }
         guard board.separateDisplays, !returningDisplays.isEmpty, !switchInProgress,
               palette == nil, displayUpdate == nil, displayRestore == nil, board.authorized else { return }
         let displays = returningDisplays.sorted()
@@ -1679,6 +1965,7 @@ extension PultKit {
             guard let self else { return }
             guard !Task.isCancelled, self.board.separateDisplays, !self.switchInProgress, self.palette == nil else {
                 self.displayRestore = nil
+                self.scheduleMissionControlOrder()
                 return
             }
             self.returningDisplays.subtract(displays)
@@ -1698,10 +1985,15 @@ extension PultKit {
                       self.connectedDisplays.contains(destination) else { continue }
                 let native = self.board.system.snapshot()
                 let spaces = target.window == nil ? native : self.board.system.openWindows(in: native)
-                guard let space = spaces.first(where: target.matches) else { continue }
+                let replacement = native.first { space in
+                    DisplayReturn.key(for: space) == target.key &&
+                        self.displayLayouts.fullScreenDestination(for: space, in: native, connected: self.connectedDisplays) == destination
+                }
+                guard let space = spaces.first(where: target.matches) ?? replacement else { continue }
                 if space.displayID != destination {
                     guard let moved = try? await self.board.system.moveToDisplay(space, displayID: destination) else { continue }
                     if moved.id != space.id, space.bundleID == nil { self.updateMovedDesktop(space.id, to: moved) }
+                    if moved.fullscreenTileCount == 1 { self.displayLayouts.rememberFullScreenWindow(moved, on: destination) }
                 }
                 self.displayLayouts.finishReturn(target, to: destination)
             }

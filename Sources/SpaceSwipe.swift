@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 // The Dock swipe format on macOS 27 is based on InstantSpaceSwitcher by jurplel.
-// See https://github.com/jurplel/InstantSpaceSwitcher and the MIT notice in LICENSE.
+// See https://github.com/jurplel/InstantSpaceSwitcher and the MIT notice in THIRD_PARTY_NOTICES.
 enum SpaceSwipe {
     private enum Phase: Int64, CaseIterable {
         case began = 1, changed = 2, ended = 4
@@ -21,13 +21,14 @@ enum SpaceSwipe {
         static let timestamp = CGEventField(rawValue: 169)!
     }
 
-    static func post(towardHigherOrdinal: Bool) -> Bool {
+    static func post(towardHigherOrdinal: Bool, location: CGPoint) -> Bool {
         guard #available(macOS 27.0, *), let companion = CGEvent(source: nil) else { return false }
         // The Dock flips the payload direction when natural scrolling is reversed.
         let natural = UserDefaults.standard.object(forKey: "com.apple.swipescrolldirection") as? Bool ?? true
         let direction: Double = towardHigherOrdinal == natural ? -1 : 1
-        let events = Phase.allCases.compactMap { event(for: $0, direction: direction) }
+        let events = Phase.allCases.compactMap { event(for: $0, direction: direction, location: location) }
         guard events.count == Phase.allCases.count else { return false }
+        companion.location = location
         companion.setIntegerValueField(Field.eventType, value: 29)
         for event in events {
             event.post(tap: .cgSessionEventTap)
@@ -36,8 +37,9 @@ enum SpaceSwipe {
         return true
     }
 
-    private static func event(for phase: Phase, direction: Double) -> CGEvent? {
+    private static func event(for phase: Phase, direction: Double, location: CGPoint) -> CGEvent? {
         guard let event = CGEvent(source: nil) else { return nil }
+        event.location = location
         let trackpadPosition = 0.1
         let progress = direction / 65_536
         let velocity = phase == .ended ? direction * 9_999 : 0
