@@ -179,7 +179,7 @@ final class SpacePreviews: ObservableObject {
         return makeThumbnail(image)
     }
 
-    // Cache a small bitmap owned by Spaceboard instead of the capture's backing surface.
+    // Cache a small bitmap owned by PultKit instead of the capture's backing surface.
     nonisolated private static func makeThumbnail(_ image: CGImage) -> CGImage? {
         guard let size = thumbnailSize(for: CGSize(width: image.width, height: image.height)),
               let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height),

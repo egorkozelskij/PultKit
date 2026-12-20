@@ -3,10 +3,10 @@ import ServiceManagement
 import SwiftUI
 
 enum ProjectLinks {
-    static let repository = URL(string: "https://github.com/egorkozelskij/egorkozelskij-mac-spaceboard")!
+    static let repository = URL(string: "https://github.com/egorkozelskij/PultKit")!
 
     static var donations: URL? {
-        guard let value = Bundle.main.object(forInfoDictionaryKey: "SpaceboardSupportURL") as? String,
+        guard let value = Bundle.main.object(forInfoDictionaryKey: "PultKitSupportURL") as? String,
               let url = URL(string: value), url.scheme == "https",
               let host = url.host, ["app.lava.top", "lava.top"].contains(host),
               url.user == nil, url.password == nil, url.port == nil,
@@ -87,7 +87,7 @@ struct SettingsView: View {
                     }
                 }))
                 if board.loginStatus == .requiresApproval {
-                    Button("Allow Spaceboard in Login Items") { SMAppService.openSystemSettingsLoginItems() }
+                    Button("Allow PultKit in Login Items") { SMAppService.openSystemSettingsLoginItems() }
                 }
                 if let error = board.loginError {
                     Text(error).font(.callout).foregroundStyle(.secondary)
@@ -188,8 +188,8 @@ struct SupportView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 7) {
-                Text("Support Spaceboard").font(.title2.weight(.semibold))
-                Text("Spaceboard is free and open source. Stars and optional donations help support development.")
+                Text("Support PultKit").font(.title2.weight(.semibold))
+                Text("PultKit is free and open source. Stars and optional donations help support development.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

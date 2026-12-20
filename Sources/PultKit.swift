@@ -7,7 +7,7 @@ import SwiftUI
 
 @MainActor
 final class Palette: NSPanel {
-    weak var controller: Spaceboard?
+    weak var controller: PultKit?
     var board: Board?
     var dropZones = BoardDropZones()
     private let surface = NSView()
@@ -95,7 +95,7 @@ final class Palette: NSPanel {
         } else {
             background = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
                                  backing: .buffered, defer: false)
-            background.title = localized("Spaceboard background")
+            background.title = localized("PultKit background")
             background.isReleasedWhenClosed = false
             background.isOpaque = false
             background.backgroundColor = .clear
@@ -183,7 +183,7 @@ final class SettingsWindow: NSWindow {
 
 @main
 @MainActor
-final class Spaceboard: NSObject, NSApplicationDelegate {
+final class PultKit: NSObject, NSApplicationDelegate {
     private let board = Board()
     private let trackpad = TrackpadSwipe()
     private let displayLayouts = DisplayLayouts(file: FileManager.default.homeDirectoryForCurrentUser
@@ -270,7 +270,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
             }
             return
         }
-        let handler = Spaceboard()
+        let handler = PultKit()
         application.setActivationPolicy(.accessory)
         application.delegate = handler
         application.run()
@@ -282,9 +282,9 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
             launchEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue != keyAELaunchedAsLogInItem)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = statusItem?.button {
-            button.image = NSImage(systemSymbolName: "square.grid.3x3", accessibilityDescription: "Spaceboard")
+            button.image = NSImage(systemSymbolName: "square.grid.3x3", accessibilityDescription: "PultKit")
             button.image?.isTemplate = true
-            button.toolTip = "Spaceboard"
+            button.toolTip = "PultKit"
         }
         let defaults = UserDefaults.standard
         let firstLaunch = !defaults.bool(forKey: "hasLaunched")
@@ -328,7 +328,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        for url in urls where url.scheme == "spaceboard" {
+        for url in urls where url.scheme == "pultkit" || url.scheme == "spaceboard" {
             switch url.host {
             case "settings": openSettings()
             case "show" where board.gestureEnabled: show(allDisplays: true)
@@ -498,7 +498,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         var observer: AXObserver?
         let callback: AXObserverCallback = { _, _, _, context in
             guard let context else { return }
-            let controller = Unmanaged<Spaceboard>.fromOpaque(context).takeUnretainedValue()
+            let controller = Unmanaged<PultKit>.fromOpaque(context).takeUnretainedValue()
             MainActor.assumeIsolated { controller.refreshHistory() }
         }
         guard AXObserverCreate(pid, callback, &observer) == .success, let observer else { return }
@@ -572,7 +572,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
             let window = SettingsWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 430),
                                         styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                         backing: .buffered, defer: false)
-            window.title = localized("Spaceboard Settings")
+            window.title = localized("PultKit Settings")
             window.board = board
             window.refreshSettings = { [weak self] in
                 self?.refreshLogin()
@@ -604,7 +604,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         let show = NSMenuItem(title: localized("Open board"), action: #selector(openPalette), keyEquivalent: "")
         let settings = NSMenuItem(title: localized("Settings…"), action: #selector(openSettings), keyEquivalent: ",")
-        let quit = NSMenuItem(title: localized("Quit Spaceboard"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: localized("Quit PultKit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         show.target = self
         settings.target = self
         quit.target = NSApp
@@ -677,7 +677,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         panel.controller = self
         panel.board = model
         panel.title = model.displayID.flatMap { board.system.screen(for: $0) }
-            .map { "Spaceboard · \($0.localizedName)" } ?? "Spaceboard"
+            .map { "PultKit · \($0.localizedName)" } ?? "PultKit"
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.appearance = NSAppearance(named: .darkAqua)
@@ -737,7 +737,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         guard !switchInProgress, let model = panel.board, let screen = panel.screen,
               let display = board.system.displayID(screen) else { return }
         guard board.system.hasAccess else {
-            model.status = localized("Spaceboard needs permission to switch Spaces.")
+            model.status = localized("PultKit needs permission to switch Spaces.")
             return
         }
         if UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "mru-spaces") == true {
@@ -931,7 +931,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
             replacingHiddenPin = destination?.hiddenPin(at: cell)?.spaceID
         }
         guard board.system.hasAccess else {
-            model.status = localized("Spaceboard needs permission to switch Spaces.")
+            model.status = localized("PultKit needs permission to switch Spaces.")
             return
         }
         switchInProgress = true
@@ -953,7 +953,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
                 }
                 let focused = await board.system.focusMovedSpace(moved)
                 if !saved {
-                    model.status = localized("Spaceboard could not save the layout.")
+                    model.status = localized("PultKit could not save the layout.")
                 } else if !focused {
                     (destination ?? model).status = localized("The Space was moved. Click its card to focus it.")
                 }
@@ -980,7 +980,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         let allDisplays = showsAllDisplays
         model.status = nil
         guard board.system.hasAccess else {
-            model.status = localized("Spaceboard needs permission to switch Spaces.")
+            model.status = localized("PultKit needs permission to switch Spaces.")
             if showsFailure { show(allDisplays: allDisplays, focusDisplay: model.displayID) }
             return
         }
@@ -1197,7 +1197,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
         let reference = Unmanaged.passUnretained(self).toOpaque()
         let callback: CGEventTapCallBack = { _, type, event, reference in
             guard let reference else { return Unmanaged.passUnretained(event) }
-            let controller = Unmanaged<Spaceboard>.fromOpaque(reference).takeUnretainedValue()
+            let controller = Unmanaged<PultKit>.fromOpaque(reference).takeUnretainedValue()
             let consumed = MainActor.assumeIsolated { controller.handleGlobal(type, event) }
             return consumed ? nil : Unmanaged.passUnretained(event)
         }
@@ -1370,7 +1370,7 @@ final class Spaceboard: NSObject, NSApplicationDelegate {
     }
 }
 
-extension Spaceboard {
+extension PultKit {
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         cancelShortcutHint()
         clearExternalDrop()

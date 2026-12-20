@@ -38,7 +38,7 @@ enum DemoArtwork {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 430),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
-        window.title = "Spaceboard Settings"
+        window.title = "PultKit Settings"
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = NSHostingView(rootView: SettingsView(
             board: board, previews: previews, selectedPage: support ? .support : .shortcuts,

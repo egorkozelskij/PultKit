@@ -834,7 +834,7 @@ final class Board: ObservableObject {
         guard !shortcut.isCommandTab, !shortcuts.contains(where: {
             $0.matches(code: code, flags: CGEventFlags(rawValue: shortcut.flags))
         }) else {
-            shortcutError = localized("This shortcut is already in use in Spaceboard.")
+            shortcutError = localized("This shortcut is already in use in PultKit.")
             return
         }
         boardShortcut = shortcut
@@ -859,7 +859,7 @@ final class Board: ObservableObject {
         if let saveDisplay {
             let layout = DisplayLayout(placements: placements.sorted { $0.cell < $1.cell }, zoom: gridZoom.rawValue,
                                        openCardsCollapsed: openCardsCollapsed)
-            if !saveDisplay(layout) { status = localized("Spaceboard could not save the layout.") }
+            if !saveDisplay(layout) { status = localized("PultKit could not save the layout.") }
             return
         }
         do {
@@ -870,7 +870,7 @@ final class Board: ObservableObject {
             let data = try encoder.encode(placements.sorted { $0.cell < $1.cell })
             try data.write(to: file, options: .atomic)
         } catch {
-            status = localized("Spaceboard could not save the layout.")
+            status = localized("PultKit could not save the layout.")
         }
     }
 

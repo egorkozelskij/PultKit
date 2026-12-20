@@ -108,7 +108,7 @@ struct BoardView: View {
     @GestureState private var localDrop: BoardDropTarget?
     @State private var dropZones = BoardDropZones()
 
-    private let boardSpace = "spaceboard-panel"
+    private let boardSpace = "pultkit-panel"
     private let gridHorizontalPadding = BoardDropZones.horizontalPadding
     private let gridVerticalPadding = BoardDropZones.verticalPadding
 

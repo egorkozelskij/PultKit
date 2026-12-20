@@ -5,11 +5,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Spaceboard</string>
+	<string>PultKit</string>
 	<key>CFBundleExecutable</key>
-	<string>Spaceboard</string>
+	<string>PultKit</string>
 	<key>CFBundleIconFile</key>
-	<string>Spaceboard.icns</string>
+	<string>PultKit.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.egor.spaceboard</string>
 	<key>CFBundleLocalizations</key>
@@ -20,31 +20,32 @@
 		<string>zh-Hant</string>
 	</array>
 	<key>CFBundleName</key>
-	<string>Spaceboard</string>
+	<string>PultKit</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.4</string>
+	<string>0.1.5</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>local.egor.spaceboard</string>
+			<string>local.egor.pultkit</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>pultkit</string>
 				<string>spaceboard</string>
 			</array>
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>5</string>
+	<string>6</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>LSUIElement</key>
 	<true/>
-	<key>SpaceboardSupportURL</key>
+	<key>PultKitSupportURL</key>
 	<string>https://app.lava.top/egorkozelskij</string>
 </dict>
 </plist>

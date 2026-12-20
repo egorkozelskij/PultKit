@@ -445,7 +445,7 @@ final class Spaces {
     }
 
     func activate(_ id: String, allowsMissionControl: Bool) async -> String? {
-        guard hasAccess else { return localized("Allow Spaceboard to control your Mac in Privacy & Security.") }
+        guard hasAccess else { return localized("Allow PultKit to control your Mac in Privacy & Security.") }
         guard let target = snapshot().first(where: { $0.id == id })
         else { return localized("This Space is currently unavailable.") }
 
