@@ -21,7 +21,7 @@ struct BoardDropZones: Equatable {
         let step = (width + board.gridSpacing) / CGFloat(board.columns)
         let column = Int((x + board.gridSpacing / 2) / step)
         let row = Int(y / (board.gridCardHeight + board.gridSpacing))
-        guard column < board.columns, y < grid.frame.height - 2 * Self.verticalPadding else { return nil }
+        guard column < board.columns, row < board.rows, y < grid.frame.height - 2 * Self.verticalPadding else { return nil }
         return Cell(row: row, column: column)
     }
 }
@@ -149,6 +149,9 @@ struct BoardView: View {
         .onAppear { searchFocused = !board.editing }
         .onChange(of: dropZones) { _, zones in updateDropZones(zones) }
         .onChange(of: dragging) { _, id in if id == nil { trackExternalDrop(nil) } }
+        .onChange(of: board.preferredPanelHeight) { _, _ in
+            if board.fullDisplayLayout == nil { updatePanelLayout(false) }
+        }
         .onChange(of: board.showsInactiveCards) { _, _ in
             moving = nil
             assigning = nil

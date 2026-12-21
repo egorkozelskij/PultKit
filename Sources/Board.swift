@@ -759,21 +759,43 @@ final class Board: ObservableObject {
 
     var cardHeight: CGFloat { max(showsDisplayNames ? 47 : 40, CGFloat(thumbnailsEnabled ? 112 : 103) * gridZoom.scale) }
     var cardMetrics: BoardCardMetrics { BoardCardMetrics(scale: gridZoom.scale) }
-    var gridCardHeight: CGFloat {
+    private var minimumGridCardHeight: CGFloat {
         guard visiblePlacements.contains(where: { $0.shortcut?.second != nil }) else { return cardHeight }
         return max(cardHeight, cardMetrics.minimumSequenceCardHeight(showsDisplayName: showsDisplayNames))
     }
     var gridSpacing: CGFloat { max(4, 10 * gridZoom.scale) }
 
+    private var occupiedRows: Int { grid.occupiedRows }
+
     var contentRows: Int {
-        let lastManual = grid.pins.map(\.cell.row).max() ?? -1
-        let lastAutomatic = automaticCards.map(\.cell.row).max() ?? -1
-        return min(Self.maximumRows, max(editing ? 3 : 1, max(lastManual, lastAutomatic) + 2))
+        min(Self.maximumRows, max(editing ? 3 : 1, occupiedRows + 1))
+    }
+
+    // Keep a useful canvas even with only one or two active rows. A last
+    // empty drop row is optional when it alone would cause scrolling.
+    var preferredPanelHeight: CGFloat {
+        let chrome: CGFloat = 55 + 37 + 2 + 2 * BoardDropZones.verticalPadding
+        let height = CGFloat(contentRows) * (minimumGridCardHeight + gridSpacing) - gridSpacing
+        return max(780, ceil(chrome + height))
+    }
+
+    private var fittingRows: Int {
+        let pitch = minimumGridCardHeight + gridSpacing
+        return min(Self.maximumRows, Int((gridViewportHeight + gridSpacing) / pitch))
     }
 
     var rows: Int {
-        let viewportRows = Int(ceil((gridViewportHeight + gridSpacing) / (gridCardHeight + gridSpacing)))
-        return min(Self.maximumRows, max(contentRows, viewportRows))
+        guard gridViewportHeight > 0 else { return contentRows }
+        let capacity = fittingRows
+        return capacity >= max(1, occupiedRows) ? capacity : contentRows
+    }
+
+    var gridCardHeight: CGFloat {
+        let count = fittingRows
+        guard count > 0, count >= occupiedRows else { return minimumGridCardHeight }
+        // Share remaining pixels between complete rows. Use the same height
+        // for drawing and hit testing, including during pinch zoom.
+        return floor((gridViewportHeight + gridSpacing) / CGFloat(count)) - gridSpacing
     }
 
     func updateGridViewportHeight(_ height: CGFloat) {
@@ -795,6 +817,7 @@ final class Board: ObservableObject {
     var automaticCards: [BoardCard] { grid.automatic }
 
     private struct Grid {
+        let occupiedRows: Int
         let columns: Int
         let pins: [Placement]
         let automatic: [BoardCard]
@@ -895,7 +918,9 @@ final class Board: ObservableObject {
         let placed = anchors.compactMap { entry in
             pinnedTargets[entry.spaceID].map { BoardCard(space: $0, placement: entry) }
         }
-        return Grid(columns: width, pins: anchors, automatic: automatic, cards: (placed + automatic).sorted { $0.cell < $1.cell })
+        let lastRow = max(anchors.map(\.cell.row).max() ?? -1, automatic.map(\.cell.row).max() ?? -1)
+        return Grid(occupiedRows: lastRow + 1, columns: width, pins: anchors, automatic: automatic,
+                    cards: (placed + automatic).sorted { $0.cell < $1.cell })
     }
 
     func windows(for card: BoardCard) -> [Space] {

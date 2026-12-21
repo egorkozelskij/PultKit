@@ -132,7 +132,7 @@ final class Palette: NSPanel {
         backing.hidesOnDeactivate = false
         backing.hasShadow = false
         backing.animationBehavior = .none
-        backing.collectionBehavior = collectionBehavior
+        backing.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         backing.level = NSWindow.Level(rawValue: level.rawValue - 2)
         backing.backgroundColor = NSColor(white: 0.13, alpha: 1)
         backing.isOpaque = true
@@ -366,6 +366,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
                         if !self.dragFeedback.isDragging && !self.commandSession {
                             if self.board.separateDisplays { self.refreshDisplayBoards(nativeSpaces: native) }
                             else { self.board.refresh(recentWindows: self.recentFocus.compactMap(\.windowID), nativeSpaces: native) }
+                            self.restoreMissingPalettes()
                             for panel in self.visiblePalettes {
                                 guard let grid = panel.board, !grid.editing, grid.query.isEmpty else { continue }
                                 grid.selectDefaultCard()
@@ -540,6 +541,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
                     guard let self, self.swipeAnimation == token else { return }
                     self.swipeAnimation = nil
                     if staysOpen {
+                        self.restoreMissingPalettes()
                         if direction == .up { self.palette?.makeKeyAndOrderFront(nil) }
                         self.refreshThumbnails(includesHiddenWindows: true)
                     } else {
@@ -773,33 +775,30 @@ final class PultKit: NSObject, NSApplicationDelegate {
             let screens = allDisplays ? NSScreen.screens : [screen]
             for monitor in screens {
                 guard let id = board.system.displayID(monitor), let model = displayBoards[id] else { continue }
-                let panel = displayPalettes[id] ?? makePalette(for: model)
+                if resetSelection && displayPalettes[id]?.isVisible != true { resetPalette(model) }
+                let panel = presentPalette(for: model, on: monitor, reusing: displayPalettes[id],
+                                           opacity: swipeOpacity ?? 1, showsBackdrop: showsBackdrop)
                 displayPalettes[id] = panel
-                if resetSelection && !panel.isVisible { resetPalette(model) }
-                panel.showsBackdrop = showsBackdrop
-                panel.setPresentationOpacity(swipeOpacity ?? 1)
-                resizePalette(panel, on: monitor)
-                panel.orderFrontRegardless()
                 presented.append(panel)
             }
             if swipeOpacity == nil { displayPalettes[display]?.makeKeyAndOrderFront(nil) }
         } else {
             if resetSelection && sharedPalette?.isVisible != true { resetPalette(board) }
             board.refresh(recentWindows: recentFocus.compactMap(\.windowID))
-            let panel = sharedPalette ?? makePalette(for: board)
+            let panel = presentPalette(for: board, on: screen, reusing: sharedPalette,
+                                       opacity: swipeOpacity ?? 1, showsBackdrop: showsBackdrop)
             sharedPalette = panel
-            panel.showsBackdrop = showsBackdrop
-            panel.setPresentationOpacity(swipeOpacity ?? 1)
-            resizePalette(panel, on: screen)
             if swipeOpacity == nil { panel.makeKeyAndOrderFront(nil) }
-            panel.orderFrontRegardless()
             presented.append(panel)
         }
         let dismissed = previouslyVisible.filter { previous in !presented.contains { $0 === previous } }
         dismissed.forEach { $0.orderOut(nil) }
         if !dismissed.isEmpty { schedulePanelSurfaceCleanup() }
         startOutsideClickMonitoring()
-        if swipeOpacity == nil { refreshThumbnails(includesHiddenWindows: true) }
+        if swipeOpacity == nil {
+            DispatchQueue.main.async { [weak self] in self?.restoreMissingPalettes() }
+            refreshThumbnails(includesHiddenWindows: true)
+        }
     }
 
     private func resetPalette(_ model: Board) {
@@ -809,8 +808,51 @@ final class PultKit: NSObject, NSApplicationDelegate {
         model.selectDefaultCard()
     }
 
-    private func makePalette(for model: Board) -> Palette {
-        let panel = Palette(contentRect: NSRect(x: 0, y: 0, width: 900, height: 480),
+    private func presentPalette(for model: Board, on screen: NSScreen, reusing cached: Palette?,
+                                opacity: CGFloat, showsBackdrop: Bool) -> Palette {
+        let panel = cached ?? makePalette(for: model, on: screen)
+        panel.showsBackdrop = showsBackdrop
+        panel.setPresentationOpacity(opacity)
+        resizePalette(panel, on: screen)
+        panel.orderFrontRegardless()
+        // A retained window can lose its Space when a full-screen Space moves
+        // to another display. Rebuild only that window, keeping the board model.
+        if cached != nil && (!panel.isOnActiveSpace || panel.screen != screen) {
+            panel.orderOut(nil)
+            return presentPalette(for: model, on: screen, reusing: nil, opacity: opacity, showsBackdrop: showsBackdrop)
+        }
+        panel.updateBackground(on: screen, enabled: panel.isOnActiveSpace && board.blurBackground &&
+                               showsBackdrop && !board.fillsDisplay)
+        return panel
+    }
+
+    // WindowServer can detach a visible NSPanel from every Space. Check at
+    // transition boundaries only, never on every frame of the gesture.
+    private func restoreMissingPalettes() {
+        guard showsAllDisplays, activeSwipe == nil, !switchInProgress else { return }
+        for screen in NSScreen.screens {
+            guard let id = board.system.displayID(screen), let model = displayBoards[id],
+                  let panel = displayPalettes[id] else { continue }
+            if panel.isVisible && panel.isOnActiveSpace && panel.screen == screen,
+               let number = CGWindowID(exactly: panel.windowNumber) {
+                let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, number)
+                    as? [[String: Any]]
+                if info?.first?[kCGWindowIsOnscreen as String] as? Bool == true {
+                    panel.updateBackground(on: screen, enabled: board.blurBackground && panel.showsBackdrop && !board.fillsDisplay)
+                    continue
+                }
+            }
+            let wasKey = panel.isKeyWindow
+            panel.orderOut(nil)
+            let replacement = presentPalette(for: model, on: screen, reusing: nil,
+                                             opacity: 1, showsBackdrop: panel.showsBackdrop)
+            displayPalettes[id] = replacement
+            if wasKey { replacement.makeKeyAndOrderFront(nil) }
+        }
+    }
+
+    private func makePalette(for model: Board, on screen: NSScreen) -> Palette {
+        let panel = Palette(contentRect: NSRect(x: screen.frame.midX - 450, y: screen.frame.midY - 240, width: 900, height: 480),
                             styleMask: [.borderless, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.controller = self
@@ -824,7 +866,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.level = .popUpMenu
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         let content = NSHostingView(rootView: BoardView(
             board: model, previews: board.previews,
             choose: { [weak self, weak model] id in
@@ -862,7 +904,8 @@ final class PultKit: NSObject, NSApplicationDelegate {
 
     private func updatePanelLayout(for panel: Palette, refreshPreviews: Bool) {
         DispatchQueue.main.async { [weak self, weak panel] in
-            guard let self, let panel, panel.isVisible, let screen = panel.screen else { return }
+            guard let self, let panel, panel.isVisible,
+                  let screen = panel.board?.displayID.flatMap({ self.board.system.screen(for: $0) }) ?? panel.screen else { return }
             self.resizePalette(panel, on: screen)
             if refreshPreviews { self.refreshThumbnails(includesHiddenWindows: true) }
             self.scheduleMissionControlOrder()
@@ -964,14 +1007,12 @@ final class PultKit: NSObject, NSApplicationDelegate {
             frame = screen.frame
         } else {
             let width = min(visible.width - 32, Board.compactWidth)
-            let desiredHeight = CGFloat(model.contentRows) * (model.gridCardHeight + model.gridSpacing) + 128
-            let height = min(visible.height - 44, max(430, min(780, desiredHeight)))
+            let height = min(visible.height - 44, model.preferredPanelHeight)
             frame = CGRect(x: visible.midX - width / 2, y: visible.midY - height / 2, width: width, height: height)
         }
         let blur = board.blurBackground && panel.showsBackdrop
         panel.updateSurface(fillsDisplay: fillsDisplay, blur: blur)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
-        panel.updateBackground(on: screen, enabled: blur && !fillsDisplay)
     }
 
     private func startOutsideClickMonitoring() {
@@ -1120,6 +1161,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
             await board.system.waitForTransferAnimation(on: displays)
             guard !Task.isCancelled else { return }
             allPalettes.forEach { $0.thawBackdrop() }
+            restoreMissingPalettes()
             transferCleanup = nil
         }
     }

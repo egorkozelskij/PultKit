@@ -86,6 +86,21 @@ struct WindowCards {
         board.refresh(nativeSpaces: desktops, openWindows: desktops)
         precondition(board.matches.count == 8 && board.placements.isEmpty)
         precondition(board.matches[6].cell == Cell(row: 1, column: 0))
+        // Few open windows must not shrink the palette or add a partial empty row.
+        for zoom in GridZoom.allCases {
+            board.gridZoom = zoom
+            let height = board.preferredPanelHeight
+            precondition(height >= 780)
+            let viewport = height - 128
+            board.updateGridViewportHeight(viewport)
+            let used = CGFloat(board.rows) * (board.gridCardHeight + board.gridSpacing) - board.gridSpacing
+            precondition(used <= viewport && viewport - used < CGFloat(board.rows))
+            precondition(board.preferredPanelHeight == height)
+        }
+        board.gridZoom = .standard
+        board.updateGridViewportHeight(2 * board.cardHeight + board.gridSpacing)
+        precondition(board.rows == 2)
+        board.updateGridViewportHeight(0)
         board.refresh(nativeSpaces: desktops, openWindows: desktops.reversed())
         precondition(board.matches.map(\.id) == desktops.prefix(8).map(\.id))
         board.move("desk-0", to: Cell(row: 2, column: 2))
