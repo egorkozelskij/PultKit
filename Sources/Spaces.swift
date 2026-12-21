@@ -42,6 +42,37 @@ struct Space: Identifiable {
     }
 }
 
+// Observe only native Spaces. A window on the current desktop is not another history entry.
+struct DisplaySpaceHistory {
+    private struct Entry {
+        let current: String
+        let previous: String?
+    }
+    private var entries: [String: Entry] = [:]
+
+    mutating func observe(_ spaces: [Space]) {
+        guard !spaces.isEmpty else { return }
+        let displays = Set(spaces.map(\.displayID))
+        entries = entries.filter { displays.contains($0.key) }
+        for space in spaces where space.current && space.windowTarget == nil {
+            let previous = entries[space.displayID]?.current
+            if previous != space.id {
+                entries[space.displayID] = Entry(current: space.id, previous: previous)
+            }
+        }
+    }
+
+    func replacement(for moving: Space, in spaces: [Space]) -> Space? {
+        guard moving.windowTarget == nil else { return nil }
+        let local = spaces.filter { $0.displayID == moving.displayID && $0.windowTarget == nil }
+        guard let index = local.firstIndex(where: { $0.id == moving.id && $0.current }) else { return nil }
+        if let entry = entries[moving.displayID], entry.current == moving.id,
+           let previous = local.first(where: { $0.id == entry.previous }) { return previous }
+        // After launch or a closed Space, prefer a neighbour over the first desktop.
+        return index > 0 ? local[index - 1] : local.dropFirst().first
+    }
+}
+
 struct WindowIdentity: Codable, Hashable {
     let id: CGWindowID
     let pid: pid_t
@@ -84,6 +115,8 @@ final class Spaces {
     private let connection: MainConnection?
     private let copySpaces: CopySpaces?
     private let moveManagedSpace: MoveManagedSpace?
+    private typealias DisplayAnimating = @convention(c) (Int32, CFString) -> Bool
+    private let displayAnimating: DisplayAnimating?
     private let activeSpace: (@convention(c) (Int32) -> UInt64)?
     private let copyWindowSpaces: (@convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?)?
     private let windowNumber: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError)?
@@ -99,6 +132,9 @@ final class Spaces {
         copySpaces = copy.map { unsafeBitCast($0, to: CopySpaces.self) }
         moveManagedSpace = library.flatMap { dlsym($0, "SLSMoveManagedSpaceToDisplayIndex") }.map {
             unsafeBitCast($0, to: MoveManagedSpace.self)
+        }
+        displayAnimating = library.flatMap { dlsym($0, "SLSManagedDisplayIsAnimating") }.map {
+            unsafeBitCast($0, to: DisplayAnimating.self)
         }
         activeSpace = library.flatMap { dlsym($0, "SLSGetActiveSpace") }.map {
             unsafeBitCast($0, to: (@convention(c) (Int32) -> UInt64).self)
@@ -524,7 +560,7 @@ final class Spaces {
     }
 
     enum WindowSelection {
-        case recent, shortcut, card
+        case recent, shortcut, card, transfer
     }
 
     func activateQuickly(_ focus: AppFocus, selection: WindowSelection) async -> Bool {
@@ -541,7 +577,7 @@ final class Spaces {
         if await focusWindow(windowID, in: app, on: nil, accessibilityWindow: focus.window) { return true }
         // Only consult the Space list if direct window activation failed. A stale
         // card must not navigate to the former desktop of a closed or moved window.
-        guard selection != .recent, !app.isTerminated, let destination = focus.spaceID,
+        guard selection != .recent, selection != .transfer, !app.isTerminated, let destination = focus.spaceID,
               let live = snapshot().first(where: { $0.id == destination }), !live.current,
               live.windowID == windowID || spaceIDs(of: windowID).contains(live.nativeID),
               await navigate(to: live, allowsMissionControl: selection == .card) else { return false }
@@ -733,10 +769,11 @@ final class Spaces {
         return await waitUntilVisible(space, attempts: 4)
     }
 
-    func moveToDisplay(_ space: Space, displayID destination: String) async throws -> Space {
+    func moveToDisplay(_ space: Space, displayID destination: String, manual: Bool = false,
+                       previous: Space? = nil, recent: [AppFocus] = []) async throws -> Space {
         guard hasAccess, space.displayID != destination else { throw SpaceMoveError.unavailable }
         if space.windowTarget != nil { return try await moveWindow(space, to: destination) }
-        return try await moveSpace(space.id, to: destination)
+        return try await moveSpace(space, to: destination, manual: manual, previous: previous, recent: recent)
     }
 
     private static func reorderableSpaceID(_ entry: [String: Any]) -> Int? {
@@ -784,6 +821,51 @@ final class Spaces {
         return current == desired
     }
 
+    // Current Space can change before Dock has finished compositing the transition.
+    // Give Dock a bounded settling period before moving a Space or releasing its backdrop.
+    func waitForTransferAnimation(on displays: Set<String>) async {
+        guard let connection, let displayAnimating else {
+            try? await Task.sleep(for: .milliseconds(500))
+            return
+        }
+        let identifiers = displays.compactMap { managedDisplay(for: $0)?.identifier }
+        let client = connection()
+        var quietFrames = 0
+        for _ in 0..<45 {
+            try? await Task.sleep(for: .milliseconds(16))
+            if Task.isCancelled { return }
+            if identifiers.contains(where: { displayAnimating(client, $0 as CFString) }) {
+                quietFrames = 0
+            } else {
+                quietFrames += 1
+                if quietFrames == 5 { return }
+            }
+        }
+    }
+
+    func focusTransferredSpace(_ space: Space, recent: [AppFocus], restoringSource: Bool = false) async -> Bool {
+        if let focus = space.windowTarget { return await activate(focus) }
+        guard let live = snapshot().first(where: {
+            $0.id == space.id && $0.nativeID == space.nativeID && $0.displayID == space.displayID
+        }) else { return false }
+        if restoringSource && live.current { return true }
+        if let app = live.app {
+            guard let windowID = live.windowID ?? window(for: live, in: app).flatMap({ self.id(of: $0) }) else { return false }
+            let focus = AppFocus(app: app, window: nil, spaceID: live.id, windowID: windowID)
+            let focused = await activateQuickly(focus, selection: .transfer)
+            // App activation may finish before Dock commits the visible Space.
+            if await waitUntilVisible(live, attempts: 32, interval: .milliseconds(16)) {
+                if restoringSource || focused { return true }
+                return await focusWindow(windowID, in: app, on: live)
+            }
+            return false
+        }
+        if await activateDesktop(live, recent: recent) { return true }
+        // An empty desktop has no window to activate. Let Dock perform the switch
+        // behind the backdrop so it also reconciles menu bars and visible Spaces.
+        return await navigate(to: live, allowsMissionControl: false)
+    }
+
     func focusMovedSpace(_ space: Space) async -> Bool {
         if let focus = space.windowTarget { return await activate(focus) }
         // Activate the exact window first so macOS owns the entire transition.
@@ -816,20 +898,39 @@ final class Spaces {
         throw SpaceMoveError.unavailable
     }
 
-    private func moveSpace(_ id: String, to destination: String) async throws -> Space {
+    private func moveSpace(_ requested: Space, to destination: String, manual: Bool,
+                           previous: Space?, recent: [AppFocus]) async throws -> Space {
         let live = snapshot()
         guard hasAccess, let connection, let moveManagedSpace,
-              let space = live.first(where: { $0.id == id }), space.displayID != destination,
+              let space = live.first(where: { $0.id == requested.id && $0.nativeID == requested.nativeID &&
+                  $0.displayID == requested.displayID }), space.displayID != destination,
               let native = UInt64(exactly: space.nativeID) else { throw SpaceMoveError.unavailable }
         if space.fullscreenTileCount == nil,
            live.filter({ $0.displayID == space.displayID && $0.fullscreenTileCount == nil }).count < 2 {
             throw SpaceMoveError.lastDesktop
         }
 
+        // Move an inactive Space whenever possible. Moving the current Space first
+        // makes Dock select its first desktop and can leave the destination unfocused.
+        if space.current, let previous, previous.displayID == space.displayID,
+           previous.id != space.id, screen(for: destination) != nil {
+            if await focusTransferredSpace(previous, recent: recent, restoringSource: true) {
+                await waitForTransferAnimation(on: [space.displayID])
+            }
+            guard !Task.isCancelled, snapshot().contains(where: {
+                $0.id == space.id && $0.nativeID == space.nativeID && $0.displayID == space.displayID
+            }) else { throw SpaceMoveError.unavailable }
+        }
         guard let display = managedDisplay(for: destination) else { throw SpaceMoveError.unavailable }
 
         // Move the existing Space as a unit. Dropping an app on a thumbnail in Mission Control can tile it.
-        moveManagedSpace(connection(), native, display.identifier as CFString, UInt64(display.spaces.count))
+        // A manual drop should be reachable in one transition even if window activation fails.
+        var insertion = display.spaces.count
+        if manual, let active = display.currentSpaceID,
+           let index = display.spaces.firstIndex(where: { Self.nativeID($0) == active }) {
+            insertion = index + 1
+        }
+        moveManagedSpace(connection(), native, display.identifier as CFString, UInt64(insertion))
         for _ in 0..<18 {
             if let moved = snapshot().first(where: { $0.id == space.id && $0.nativeID == space.nativeID &&
                 $0.displayID == destination }) {

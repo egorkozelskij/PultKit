@@ -412,7 +412,7 @@ final class Board: ObservableObject {
     private var otherWindowPins: Set<WindowIdentity> = []
     private var localWindowPins: Set<WindowIdentity> = []
     private var focusedDisplay: String?
-    private var visibleSpaceIDs: Set<Int> = []
+    private var currentSpaceByDisplay: [String: Int] = [:]
 
     init(demo: Bool = false, displayID: String? = nil, layout: DisplayLayout? = nil,
          shared: Board? = nil, canEdit: Bool = true, saveDisplay: ((DisplayLayout) -> Bool)? = nil) {
@@ -630,7 +630,9 @@ final class Board: ObservableObject {
         self.recentWindows = recentWindows
         let active = system.activeID(in: live)
         focusedDisplay = displayID ?? live.first { $0.id == active }?.displayID
-        visibleSpaceIDs = Set(live.filter(\.current).map(\.nativeID))
+        currentSpaceByDisplay = Dictionary(live.filter { $0.current && $0.windowTarget == nil }.map {
+            ($0.displayID, $0.nativeID)
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     private func resolveShortcut(_ pin: Placement, from live: [Space]) -> Space? {
@@ -725,7 +727,7 @@ final class Board: ObservableObject {
         let recent = recentWindows.lazy.compactMap { id in candidates.first { $0.windowID == id } }.first
         let last = remembered ?? recent ?? focused
         let local = candidates.filter { $0.displayID == focusedDisplay }
-        if let last, last.displayID != focusedDisplay, visibleSpaceIDs.contains(last.nativeID), !local.isEmpty {
+        if let last, last.displayID != focusedDisplay, currentSpaceByDisplay[last.displayID] == last.nativeID, !local.isEmpty {
             return recentWindows.lazy.compactMap { id in local.first { $0.windowID == id } }.first ?? local.first
         }
         return last ?? local.first ?? candidates.first
@@ -937,14 +939,35 @@ final class Board: ObservableObject {
         return true
     }
 
+    // Resolve one marker per display from the same snapshot used to build the grid.
+    // The front window and its containing desktop can both report current.
+    func currentCards(in cards: [BoardCard]) -> [String: BoardCard] {
+        var result: [String: BoardCard] = [:]
+        for card in cards where card.space.current {
+            let space = card.space
+            if let native = currentSpaceByDisplay[space.displayID], native != space.nativeID { continue }
+            if let previous = result[space.displayID],
+               previous.space.fullscreenTileCount != nil || space.windowTarget == nil { continue }
+            result[space.displayID] = card
+        }
+        return result
+    }
+
+    func highlightedCell(in cards: [BoardCard], dragging: String?, assigning: String?) -> Cell? {
+        if let dragging { return cards.first { $0.id == dragging }?.cell }
+        if let assigning { return cards.first { $0.space.id == assigning }?.cell }
+        let id = recording ?? selected
+        return cards.first { $0.id == id }?.cell
+    }
+
     func selectDefaultCard() { selectSearchResult() }
 
     private func selectSearchResult() {
         let options = matches
         if query.isEmpty {
-            let main = NSScreen.main?.localizedName
-            selected = options.first { $0.space.current && $0.space.displayName == main }?.id
-                ?? options.first { $0.space.current }?.id ?? options.first?.id
+            let current = currentCards(in: options)
+            selected = focusedDisplay.flatMap { current[$0]?.id }
+                ?? options.first { current[$0.space.displayID]?.cell == $0.cell }?.id ?? options.first?.id
         } else {
             selected = options.first?.id
         }

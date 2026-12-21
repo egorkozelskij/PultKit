@@ -154,6 +154,8 @@ With separate grids, a four-finger swipe up opens a panel on each connected moni
 
 Drag a card onto a free cell on another display to move the window or desktop and save its position. Its shortcut follows if available. A preview follows the pointer, and a blue outline marks the target display. PultKit focuses the transferred window and keeps the panels open for further moves.
 
+When you move the current Space, PultKit returns the source display to its previous Space. If that Space is no longer available, it picks a neighbour. Moving an inactive Space leaves the current one in place.
+
 **Blur the background behind the board** in **Settings → General** controls the background on the displays where the board is open.
 
 Disconnecting a monitor keeps its layout. macOS relocates its windows to the remaining displays, where PultKit lists them according to their current location. When the monitor returns, PultKit tries to move back the same pinned windows and Spaces that it saw on the display before disconnection. A successful manual cross-display move takes priority over that automatic return. PultKit moves a full-screen Space as a unit and preserves its full-screen layout.

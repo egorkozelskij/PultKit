@@ -14,6 +14,7 @@ final class Palette: NSPanel {
     private let surface = NSView()
     private let glass = NSVisualEffectView()
     private var backgroundPanel: NSPanel?
+    private var transferBacking: NSPanel?
     private var zoomedDuringPinch = false
 
     override var canBecomeKey: Bool { true }
@@ -118,7 +119,41 @@ final class Palette: NSPanel {
         if !background.isVisible { background.orderFrontRegardless() }
     }
 
+    // Keep the existing live blur and grid stationary. The temporary opaque
+    // window underneath them isolates just this display from Dock's animation.
+    func freezeBackdrop(on screen: NSScreen, preview: NSImage?) {
+        guard isVisible, showsBackdrop, board?.blurBackground == true,
+              backgroundPanel?.isVisible == true || board?.fillsDisplay == true else { return }
+        thawBackdrop()
+        let backing = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
+                              backing: .buffered, defer: false)
+        backing.isReleasedWhenClosed = false
+        backing.ignoresMouseEvents = true
+        backing.hidesOnDeactivate = false
+        backing.hasShadow = false
+        backing.animationBehavior = .none
+        backing.collectionBehavior = collectionBehavior
+        backing.level = NSWindow.Level(rawValue: level.rawValue - 2)
+        backing.backgroundColor = NSColor(white: 0.13, alpha: 1)
+        backing.isOpaque = true
+        if let preview {
+            let view = NSImageView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            view.imageScaling = .scaleAxesIndependently
+            view.image = preview
+            backing.contentView = view
+        }
+        transferBacking = backing
+        backing.orderFrontRegardless()
+        backing.displayIfNeeded()
+    }
+
+    func thawBackdrop() {
+        transferBacking?.close()
+        transferBacking = nil
+    }
+
     private func releaseBackground() {
+        thawBackdrop()
         let background = backgroundPanel
         backgroundPanel = nil
         background?.close()
@@ -231,6 +266,8 @@ final class PultKit: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var externalClickMonitor: Any?
     private var localClickMonitor: Any?
+    private var displayHistory = DisplaySpaceHistory()
+    private var transferCleanup: Task<Void, Never>?
     private var lastSpace: String?
     private var activeSpace: String?
     private var recentFocus: [AppFocus] = []
@@ -322,7 +359,21 @@ final class PultKit: NSObject, NSApplicationDelegate {
                 [weak self] _ in MainActor.assumeIsolated {
                     guard let self else { return }
                     if name != NSWorkspace.activeSpaceDidChangeNotification { self.refreshAccess() }
-                    self.refreshHistory()
+                    if name == NSWorkspace.activeSpaceDidChangeNotification, self.palette != nil,
+                       !self.switchInProgress {
+                        let native = self.board.system.snapshot()
+                        self.displayHistory.observe(native)
+                        if !self.dragFeedback.isDragging && !self.commandSession {
+                            if self.board.separateDisplays { self.refreshDisplayBoards(nativeSpaces: native) }
+                            else { self.board.refresh(recentWindows: self.recentFocus.compactMap(\.windowID), nativeSpaces: native) }
+                            for panel in self.visiblePalettes {
+                                guard let grid = panel.board, !grid.editing, grid.query.isEmpty else { continue }
+                                grid.selectDefaultCard()
+                            }
+                        }
+                    } else {
+                        self.refreshHistory()
+                    }
                     if name == NSWorkspace.activeSpaceDidChangeNotification {
                         self.scheduleFullScreenRestore()
                         if self.palette?.isVisible != true { self.refreshThumbnails() }
@@ -375,6 +426,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
         fullScreenDetection?.cancel()
         missionControlOrderTask?.cancel()
         panelSurfaceCleanup?.cancel()
+        transferCleanup?.cancel()
         permissionTimer?.invalidate()
         commandReleaseTimer?.invalidate()
         repeatTimer?.invalidate()
@@ -508,6 +560,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
     private func refreshHistory(whileBoardIsOpen: Bool = false) {
         guard kit.enabled(.board), (whileBoardIsOpen || palette?.isVisible != true), !switchInProgress else { return }
         let list = board.system.snapshot()
+        displayHistory.observe(list)
         if board.syncMissionControlOrder {
             // Reuse the history snapshot. Ordinary focus changes need no window scan.
             let order = Dictionary(grouping: list, by: \.displayID).mapValues { $0.map(\.nativeID) }
@@ -771,7 +824,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.level = .popUpMenu
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         let content = NSHostingView(rootView: BoardView(
             board: model, previews: board.previews,
             choose: { [weak self, weak model] id in
@@ -1050,6 +1103,27 @@ final class PultKit: NSObject, NSApplicationDelegate {
         updateDropHighlight(board: model, target: drop)
     }
 
+    private func freezeTransfer(on displays: Set<String>, in spaces: [Space]) {
+        transferCleanup?.cancel()
+        for panel in visiblePalettes {
+            panel.thawBackdrop()
+            guard let screen = panel.screen, let id = board.system.displayID(screen), displays.contains(id) else { continue }
+            let current = spaces.first { $0.displayID == id && $0.current }
+            panel.freezeBackdrop(on: screen, preview: current.flatMap { board.previews.image(for: $0.id) })
+        }
+        CATransaction.flush()
+    }
+
+    private func finishTransfer(on displays: Set<String>) {
+        transferCleanup = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await board.system.waitForTransferAnimation(on: displays)
+            guard !Task.isCancelled else { return }
+            allPalettes.forEach { $0.thawBackdrop() }
+            transferCleanup = nil
+        }
+    }
+
     private func moveToDisplay(_ id: String, from model: Board, display: String, drop: Cell? = nil) {
         guard !switchInProgress, let space = model.spaces.first(where: { $0.id == id }),
               space.displayID != display else { return }
@@ -1073,9 +1147,25 @@ final class PultKit: NSObject, NSApplicationDelegate {
         model.status = nil
         clearExternalDrop()
         Task { @MainActor in
-            defer { runPendingShortcut() }
+            var previous: Space?
+            var covered: Set<String> = []
+            if space.windowTarget == nil {
+                let live = board.system.snapshot()
+                displayHistory.observe(live)
+                previous = displayHistory.replacement(for: space, in: live)
+                if board.blurBackground {
+                    covered.insert(display)
+                    if previous != nil { covered.insert(space.displayID) }
+                    freezeTransfer(on: covered, in: live)
+                }
+            }
+            defer {
+                if !covered.isEmpty { finishTransfer(on: covered) }
+                runPendingShortcut()
+            }
             do {
-                let moved = try await board.system.moveToDisplay(space, displayID: display)
+                let moved = try await board.system.moveToDisplay(space, displayID: display, manual: true,
+                                                                 previous: previous, recent: recentFocus)
                 let saved: Bool
                 if model.displayID != nil {
                     saved = displayLayouts.recordManualMove(from: space, of: moved, to: display, drop: drop,
@@ -1084,7 +1174,10 @@ final class PultKit: NSObject, NSApplicationDelegate {
                     board.keepPlacement(of: id, afterMoving: moved)
                     saved = true
                 }
-                let focused = await board.system.focusMovedSpace(moved)
+                if let previous, !(await board.system.focusTransferredSpace(previous, recent: recentFocus, restoringSource: true)) {
+                    model.status = localized("The Space moved, but macOS could not restore the previous Space.")
+                }
+                let focused = await board.system.focusTransferredSpace(moved, recent: recentFocus)
                 if !saved {
                     model.status = localized("PultKit could not save the layout.")
                 } else if !focused {
@@ -1096,6 +1189,9 @@ final class PultKit: NSObject, NSApplicationDelegate {
                     refreshDisplayBoards()
                 } else {
                     board.refresh(recentWindows: recentFocus.compactMap(\.windowID))
+                }
+                for grid in [model, destination].compactMap({ $0 }) where !grid.editing && grid.query.isEmpty {
+                    grid.selectDefaultCard()
                 }
                 if saved { requestMissionControlOrder() }
                 refreshThumbnails()
@@ -1544,6 +1640,7 @@ extension PultKit {
         cancelShortcutHint()
         clearExternalDrop()
         let current = Set(board.system.displays.map(\.id))
+        if current != connectedDisplays { displayHistory.observe(board.system.snapshot()) }
         if kit.enabled(.board),board.separateDisplays {
             for id in connectedDisplays.subtracting(current) {
                 displayLayouts.rememberDisconnected(id, targets: observedPins.removeValue(forKey: id) ?? [])

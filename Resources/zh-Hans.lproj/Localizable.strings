@@ -66,6 +66,7 @@
 "Blur the background behind the board" = "模糊面板背后的背景";
 "PultKit background" = "PultKit 背景";
 "Choose an empty cell on the destination display." = "请在目标显示器上选择一个空白单元格。";
+"The Space moved, but macOS could not restore the previous Space." = "空间已移动，但 macOS 无法返回上一个空间。";
 "The Space was moved. Click its card to focus it." = "空间已移动。点击对应卡片将焦点移到该空间。";
 "Allow PultKit in Login Items" = "在登录项中允许 PultKit";
 "Enable per-Space shortcuts" = "启用空间专属快捷键";

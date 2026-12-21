@@ -66,6 +66,7 @@
 "Blur the background behind the board" = "Размывать фон за сеткой";
 "PultKit background" = "Фон PultKit";
 "Choose an empty cell on the destination display." = "Выберите свободную ячейку на другом мониторе.";
+"The Space moved, but macOS could not restore the previous Space." = "Space перемещён, но macOS не удалось вернуться на предыдущий Space.";
 "The Space was moved. Click its card to focus it." = "Space перемещён. Нажмите на карточку, чтобы перевести на него фокус.";
 "Allow PultKit in Login Items" = "Разрешить PultKit в объектах входа";
 "Enable per-Space shortcuts" = "Использовать сочетания для отдельных Spaces";

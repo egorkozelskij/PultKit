@@ -255,13 +255,16 @@ struct BoardView: View {
         let matches = board.matches
         let cards = Dictionary(uniqueKeysWithValues: matches.map { ($0.cell, $0) })
         let selectedCell = matches.first { $0.id == board.selected }?.cell
+        let highlightedCell = board.highlightedCell(in: matches, dragging: dragging, assigning: assigning)
+        let currentCells = Set(board.currentCards(in: matches).values.map(\.cell))
         let columns = board.columns
         let rowHeight = board.gridCardHeight
         let tracks = Array(repeating: GridItem(.flexible(minimum: 0), spacing: gridSpacing), count: columns)
         let content = LazyVGrid(columns: tracks, alignment: .leading, spacing: gridSpacing) {
             ForEach(0..<(board.rows * columns), id: \.self) { position in
                 let cell = Cell(row: position / columns, column: position % columns)
-                cellView(cell, placements[cell], cards[cell], height: rowHeight)
+                cellView(cell, placements[cell], cards[cell], height: rowHeight,
+                         highlighted: cell == highlightedCell, current: currentCells.contains(cell))
             }
         }
         .id(board.gridZoom)
@@ -296,11 +299,12 @@ struct BoardView: View {
     }
 
     @ViewBuilder
-    private func cellView(_ cell: Cell, _ placement: Placement?, _ item: BoardCard?, height: CGFloat) -> some View {
+    private func cellView(_ cell: Cell, _ placement: Placement?, _ item: BoardCard?, height: CGFloat,
+                          highlighted: Bool, current: Bool) -> some View {
         let id = item?.id ?? placement?.selectionID
         Group {
             if let item {
-                card(item, height: height)
+                card(item, height: height, highlighted: highlighted, current: current)
                     .highPriorityGesture(layoutDrag(id: item.id, space: item.space))
                     .modifier(CardContextMenu { NSHostingMenu(rootView: cardActions(item)) })
             } else if let placement, board.pinnedTargets[placement.spaceID] == nil, board.query.isEmpty {
@@ -474,7 +478,8 @@ struct BoardView: View {
             .accessibilityHidden(dimmed)
     }
 
-    private func card(_ item: BoardCard, height: CGFloat, activate: (() -> Void)? = nil) -> some View {
+    private func card(_ item: BoardCard, height: CGFloat, highlighted: Bool = false,
+                      current: Bool? = nil, activate: (() -> Void)? = nil) -> some View {
         let space = item.space
         let windowTitle = item.representsWindow ? space.windowTitle?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         let title = windowTitle.flatMap { $0.isEmpty ? nil : $0 } ?? space.name
@@ -482,7 +487,6 @@ struct BoardView: View {
         let draft = isEditingCard ? board.shortcutDraft : nil
         let shortcut = draft ?? item.placement?.shortcut
         let windowCount = activate == nil ? board.windows(for: item).count : 0
-        let highlighted = activate == nil && (board.selected == item.id || isEditingCard || dragging == item.id || assigning == space.id)
         return Button {
             if let activate {
                 activate()
@@ -515,7 +519,7 @@ struct BoardView: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    cardMarkers(shortcut, indicator: space.current ? accent : nil)
+                    cardMarkers(shortcut, indicator: (current ?? space.current) ? accent : nil)
                 }
                 Spacer(minLength: 0)
                 Text(title).font(.system(size: cardMetrics.titleSize, weight: .semibold)).lineLimit(1)

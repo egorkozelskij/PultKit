@@ -66,6 +66,7 @@
 "Blur the background behind the board" = "Blur the background behind the board";
 "PultKit background" = "PultKit background";
 "Choose an empty cell on the destination display." = "Choose an empty cell on the destination display.";
+"The Space moved, but macOS could not restore the previous Space." = "The Space moved, but macOS could not restore the previous Space.";
 "The Space was moved. Click its card to focus it." = "The Space was moved. Click its card to focus it.";
 "Allow PultKit in Login Items" = "Allow PultKit in Login Items";
 "Enable per-Space shortcuts" = "Enable per-Space shortcuts";
