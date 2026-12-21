@@ -124,7 +124,7 @@ final class Palette: NSPanel {
         background?.close()
     }
 
-    func dropTarget(at screenPoint: NSPoint) -> BoardDropTarget? {
+    func dropTarget(at screenPoint: NSPoint) -> Cell? {
         guard let board, let contentView, frame.contains(screenPoint) else { return nil }
         let point = contentView.convert(convertPoint(fromScreen: screenPoint), from: nil)
         let x = point.x - contentView.bounds.minX
@@ -658,8 +658,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
         kit.openSettings = { [weak self] in self?.openSettings() }
         kit.profiles.capture = { [weak self] in
             guard let self else { return Workspace(layouts: [:], separate: false) }
-            let layout = DisplayLayout(placements: board.placements, zoom: board.gridZoom.rawValue,
-                                       openCardsCollapsed: board.openCardsCollapsed)
+            let layout = DisplayLayout(placements: board.placements, zoom: board.gridZoom.rawValue)
             return Workspace(layouts: board.separateDisplays ? displayLayouts.profile : ["shared": layout],
                              separate: board.separateDisplays)
         }
@@ -912,8 +911,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
             frame = screen.frame
         } else {
             let width = min(visible.width - 32, Board.compactWidth)
-            let stripHeight: CGFloat = model.openCardsCollapsed ? 32 : (model.openCards.isEmpty ? 64 : model.cardHeight + 58)
-            let desiredHeight = CGFloat(model.contentRows) * (model.gridCardHeight + model.gridSpacing) + 128 + stripHeight
+            let desiredHeight = CGFloat(model.contentRows) * (model.gridCardHeight + model.gridSpacing) + 128
             let height = min(visible.height - 44, max(430, min(780, desiredHeight)))
             frame = CGRect(x: visible.midX - width / 2, y: visible.midY - height / 2, width: width, height: height)
         }
@@ -1017,7 +1015,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func updateDropHighlight(board: Board?, target: BoardDropTarget?) {
+    private func updateDropHighlight(board: Board?, target: Cell?) {
         if highlightedDropBoard === board {
             if board?.incomingDrop != target { board?.incomingDrop = target }
             return
@@ -1045,20 +1043,20 @@ final class PultKit: NSObject, NSApplicationDelegate {
             updateDropHighlight(board: nil, target: nil)
             return
         }
-        if case .cell(let cell) = drop, !model.canPinTransferredSpace(space, to: cell, asWindow: panel.board?.needsWindowPin(space) == true) {
+        if !model.canPinTransferredSpace(space, to: drop, asWindow: panel.board?.needsWindowPin(space) == true) {
             updateDropHighlight(board: nil, target: nil)
             return
         }
         updateDropHighlight(board: model, target: drop)
     }
 
-    private func moveToDisplay(_ id: String, from model: Board, display: String, drop: BoardDropTarget? = nil) {
+    private func moveToDisplay(_ id: String, from model: Board, display: String, drop: Cell? = nil) {
         guard !switchInProgress, let space = model.spaces.first(where: { $0.id == id }),
               space.displayID != display else { return }
         let destination = displayBoards[display]
         let asWindow = model.needsWindowPin(space)
         var replacingHiddenPin: String?
-        if case .cell(let cell) = drop {
+        if let cell = drop {
             guard destination?.canPinTransferredSpace(space, to: cell, asWindow: asWindow) == true else {
                 model.status = localized("Choose an empty cell on the destination display.")
                 return
@@ -1313,7 +1311,7 @@ final class PultKit: NSObject, NSApplicationDelegate {
     private func recordSpaceKey(_ code: UInt16, flags: CGEventFlags, characters: String, in board: Board) {
         if code == 53 {
             let placement = board.editing && board.shortcutDraft == nil && board.status == nil
-                ? board.placements.first { $0.spaceID == board.recording } : nil
+                ? board.placements.first { $0.selectionID == board.recording } : nil
             board.recording = nil
             board.status = nil
             if let placement { board.removePin(placement) }
@@ -1612,7 +1610,7 @@ extension PultKit {
         if !displayLayouts.hasGrids {
             board.refresh(recentWindows: recent, nativeSpaces: native, openWindows: windows)
             var grids = Dictionary(uniqueKeysWithValues: displays.map {
-                ($0, DisplayLayout(zoom: board.gridZoom.rawValue, openCardsCollapsed: board.openCardsCollapsed))
+                ($0, DisplayLayout(zoom: board.gridZoom.rawValue))
             })
             for pin in board.placements {
                 let monitor = board.pinnedTargets[pin.spaceID]?.displayID
@@ -1817,6 +1815,7 @@ extension PultKit {
                 for placement in model.placements.sorted(by: { $0.cell < $1.cell }) {
                     guard let shortcut = placement.shortcut else { continue }
                     let space = model.shortcutPreview(for: placement)
+                    guard space != nil || model.showsInactiveCards else { continue }
                     let candidate = ShortcutHint.Candidate(placement: placement, shortcut: shortcut, space: space)
                     if let index = shortcutHintCandidates.firstIndex(where: { $0.shortcut.matches(shortcut) }) {
                         if shortcutHintCandidates[index].space == nil, space != nil { shortcutHintCandidates[index] = candidate }
@@ -1827,7 +1826,10 @@ extension PultKit {
             }
         }
         let matches = shortcutHintCandidates.filter { filter.includes($0.shortcut) }
-        guard let screen = shortcutHintScreen, !matches.isEmpty else { return }
+        guard let screen = shortcutHintScreen, !matches.isEmpty else {
+            hideShortcutHintPanel()
+            return
+        }
         let visible = screen.visibleFrame
         let columns = min(matches.count, max(1, Int((min(visible.width - 32, Board.compactWidth) - 32) / 160)))
         let rows = (matches.count + columns - 1) / columns

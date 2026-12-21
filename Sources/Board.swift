@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ServiceManagement
 import SwiftUI
 
@@ -183,6 +184,9 @@ struct Placement: Codable, Equatable {
     var shortcut: Shortcut? = nil
     var windowIdentity: WindowIdentity? = nil
     var kind: Kind? = nil
+    // A user placed another card here while this one was hidden. Keep its preferred
+    // cell and shortcut, but let the newer occupant take precedence on a cold start.
+    var displaced: Bool? = nil
 
     var selectionID: String { "pin:" + spaceID }
 
@@ -196,10 +200,35 @@ struct Placement: Codable, Equatable {
     }
 }
 
+extension Array where Element == Placement {
+    mutating func place(_ index: Int, at cell: Cell) {
+        for other in indices where other != index && self[other].cell == cell {
+            self[other].displaced = true
+        }
+        self[index].cell = cell
+        self[index].displaced = nil
+    }
+}
+
 struct BoardCard: Identifiable {
     let space: Space
-    var placement: Placement? = nil
-    var representsWindow = false
+    let cell: Cell
+    let placement: Placement?
+    let representsWindow: Bool
+
+    init(space: Space, placement: Placement) {
+        self.space = space
+        self.cell = placement.cell
+        self.placement = placement
+        self.representsWindow = placement.kind == .window
+    }
+
+    init(space: Space, cell: Cell, representsWindow: Bool) {
+        self.space = space
+        self.cell = cell
+        self.placement = nil
+        self.representsWindow = representsWindow
+    }
 
     var id: String {
         placement?.selectionID ?? (representsWindow ? space.id : Self.groupID(bundleID: space.bundleID, spaceID: space.id))
@@ -261,27 +290,22 @@ final class Board: ObservableObject {
     static let compactWidth: CGFloat = 1040
     static let maximumColumns = 20
     private static let maximumRows = 1000
-    @Published private(set) var spaces: [Space] = []
-    @Published private(set) var placements: [Placement] = []
-    @Published private(set) var pinnedTargets: [String: Space] = [:]
-    @Published private var displayCardOwners: [String: String] = [:]
-    @Published private var connectedPinnedApps: Set<String> = []
+    @Published private(set) var spaces: [Space] = [] { didSet { gridCache = nil } }
+    @Published private(set) var placements: [Placement] = [] { didSet { gridCache = nil } }
+    @Published private(set) var pinnedTargets: [String: Space] = [:] { didSet { gridCache = nil } }
+    @Published private var displayCardOwners: [String: String] = [:] { didSet { gridCache = nil } }
+    @Published private var connectedPinnedApps: Set<String> = [] { didSet { gridCache = nil } }
     @Published var query = "" { didSet { if query != oldValue { selectSearchResult() } } }
-    @Published var incomingDrop: BoardDropTarget?
-    @Published var fullDisplayLayout: FullDisplayLayout?
+    @Published var incomingDrop: Cell?
+    @Published var fullDisplayLayout: FullDisplayLayout? { didSet { gridCache = nil } }
     @Published private(set) var gridViewportHeight: CGFloat = 0
     @Published var selected: String?
-    @Published var editing = false
+    @Published var editing = false { didSet { gridCache = nil } }
     @Published var gridZoom = GridZoom(rawValue: UserDefaults.standard.integer(forKey: "gridZoom")) ?? .standard {
         didSet {
+            gridCache = nil
             if writesSharedPreferences { UserDefaults.standard.set(gridZoom.rawValue, forKey: "gridZoom") }
             if displayID != nil, oldValue != gridZoom { save() }
-        }
-    }
-    @Published private(set) var openCardsCollapsed = UserDefaults.standard.bool(forKey: "openCardsCollapsed") {
-        didSet {
-            if writesSharedPreferences { UserDefaults.standard.set(openCardsCollapsed, forKey: "openCardsCollapsed") }
-            if displayID != nil, oldValue != openCardsCollapsed { save() }
         }
     }
     @Published var status: String?
@@ -314,6 +338,25 @@ final class Board: ObservableObject {
     @Published var showsDisplayNames = UserDefaults.standard.bool(forKey: "showsDisplayNames") {
         didSet { if writesSharedPreferences { UserDefaults.standard.set(showsDisplayNames, forKey: "showsDisplayNames") } }
     }
+    private weak var sharedBoard: Board?
+    private var visibilitySubscription: AnyCancellable?
+    @Published var showsInactiveCards = UserDefaults.standard.bool(forKey: "showsInactiveCards") {
+        didSet {
+            guard oldValue != showsInactiveCards else { return }
+            gridCache = nil
+            if writesSharedPreferences { UserDefaults.standard.set(showsInactiveCards, forKey: "showsInactiveCards") }
+            if !showsInactiveCards, let recording, recording.hasPrefix("pin:"), target(for: recording) == nil {
+                self.recording = nil
+                status = nil
+                selectSearchResult()
+            }
+        }
+    }
+
+    func toggleInactiveCards() {
+        (sharedBoard ?? self).showsInactiveCards.toggle()
+    }
+
     @Published var gestureEnabled = UserDefaults.standard.object(forKey: "gestureEnabled") as? Bool ?? true {
         didSet { if writesSharedPreferences { UserDefaults.standard.set(gestureEnabled, forKey: "gestureEnabled") } }
     }
@@ -382,9 +425,12 @@ final class Board: ObservableObject {
         appIcons.countLimit = 64
         if let layout, let shared {
             canWrite = false
+            sharedBoard = shared
+            visibilitySubscription = shared.$showsInactiveCards.removeDuplicates().sink { [weak self] value in
+                self?.showsInactiveCards = value
+            }
             placements = layout.placements
             gridZoom = GridZoom(rawValue: layout.zoom) ?? .standard
-            openCardsCollapsed = layout.openCardsCollapsed
             syncSettings(from: shared)
             canWrite = canEdit
             if !canWrite { status = localized("The saved layout could not be read. The original file was kept.") }
@@ -393,7 +439,7 @@ final class Board: ObservableObject {
         if demo {
             canWrite = false
             gridZoom = .standard
-            openCardsCollapsed = false
+            showsInactiveCards = false
             authorized = true
             keyboardAvailable = true
             keyboardEnabled = true
@@ -464,8 +510,9 @@ final class Board: ObservableObject {
     }
 
     static func validPlacements(_ placements: [Placement]) -> Bool {
-        Set(placements.map(\.spaceID)).count == placements.count &&
-            Set(placements.map(\.cell)).count == placements.count &&
+        let owners = placements.filter { $0.displaced != true }
+        return Set(placements.map(\.spaceID)).count == placements.count &&
+            Set(owners.map(\.cell)).count == owners.count &&
             placements.allSatisfy { (0..<maximumColumns).contains($0.cell.column) &&
                 (0..<maximumRows).contains($0.cell.row) }
     }
@@ -476,9 +523,9 @@ final class Board: ObservableObject {
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(layout.placements).write(to: file, options: .atomic)
+            previousOccupants = [:]
             placements = layout.placements
             gridZoom = zoom
-            openCardsCollapsed = layout.openCardsCollapsed
             return true
         } catch { return false }
     }
@@ -518,6 +565,9 @@ final class Board: ObservableObject {
 
     func refresh(recentWindows: [CGWindowID] = [], nativeSpaces: [Space]? = nil, openWindows: [Space]? = nil,
                  cardOwners: [String: String]? = nil) {
+        // Preserve the actual occupant when a hidden app returns to a busy cell.
+        previousOccupants = placements.isEmpty ? [:] :
+            Dictionary(uniqueKeysWithValues: grid.cards.map { ($0.cell, $0.id) })
         let hasAccess = system.hasAccess
         if authorized != hasAccess { authorized = hasAccess }
         let live = nativeSpaces ?? system.snapshot()
@@ -529,8 +579,18 @@ final class Board: ObservableObject {
         if let cardOwners, displayCardOwners != cardOwners { displayCardOwners = cardOwners }
         allLiveSpaces = candidates
         indexWindows(candidates)
-        spaces = localSpaces(candidates)
+        // WindowServer returns windows in front-to-back order. A focus change must not
+        // shuffle the grid. Keep surviving items in place and append new arrivals.
+        let local = localSpaces(candidates)
+        var incoming = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let retained = spaces.compactMap { incoming.removeValue(forKey: $0.id) }
+        spaces = retained + local.compactMap { incoming.removeValue(forKey: $0.id) }
         updateTargets()
+        if let recording, !visiblePlacements.contains(where: { $0.selectionID == recording }),
+           !automaticCards.contains(where: { $0.id == recording }) {
+            self.recording = nil
+            status = nil
+        }
         if let selected, matches.contains(where: { $0.id == selected }) { return }
         selectSearchResult()
     }
@@ -590,7 +650,7 @@ final class Board: ObservableObject {
         guard placements != saved else { return }
         placements = saved
         if owners != nil { updateTargets() }
-        if let recording, !saved.contains(where: { $0.spaceID == recording }) { self.recording = nil }
+        if let recording, recording.hasPrefix("pin:"), !saved.contains(where: { $0.selectionID == recording }) { self.recording = nil }
     }
 
     func useConnectedPinnedApps(_ bundles: Set<String>, otherWindows: Set<WindowIdentity> = []) {
@@ -606,7 +666,7 @@ final class Board: ObservableObject {
     func missionControlOrder(from current: [Int], on display: String) -> [Int] {
         let available = Set(current)
         var seen = Set<Int>()
-        let pinned = placements.sorted { $0.cell < $1.cell }.compactMap { placement -> Int? in
+        let pinned = visiblePlacements.sorted { $0.cell < $1.cell }.compactMap { placement -> Int? in
             guard let target = pinnedTargets[placement.spaceID], target.displayID == display,
                   available.contains(target.nativeID), seen.insert(target.nativeID).inserted else { return nil }
             return target.nativeID
@@ -681,13 +741,13 @@ final class Board: ObservableObject {
               let index = placements.firstIndex(where: { $0.spaceID == id && $0.kind == .desktop }) else { return }
         let previous = placements[index]
         placements[index] = placement(for: space, at: previous.cell)
+        placements[index].displaced = previous.displaced
         placements[index].shortcut = previous.shortcut
         save(gridChanged: true)
     }
 
     var columns: Int {
-        let lastOccupied = placements.map(\.cell.column).max() ?? -1
-        return min(Self.maximumColumns, max(preferredColumns, lastOccupied + 1 + (editing ? 1 : 0)))
+        grid.columns
     }
 
     var preferredColumns: Int {
@@ -698,15 +758,15 @@ final class Board: ObservableObject {
     var cardHeight: CGFloat { max(showsDisplayNames ? 47 : 40, CGFloat(thumbnailsEnabled ? 112 : 103) * gridZoom.scale) }
     var cardMetrics: BoardCardMetrics { BoardCardMetrics(scale: gridZoom.scale) }
     var gridCardHeight: CGFloat {
-        guard placements.contains(where: { $0.shortcut?.second != nil }) else { return cardHeight }
+        guard visiblePlacements.contains(where: { $0.shortcut?.second != nil }) else { return cardHeight }
         return max(cardHeight, cardMetrics.minimumSequenceCardHeight(showsDisplayName: showsDisplayNames))
     }
     var gridSpacing: CGFloat { max(4, 10 * gridZoom.scale) }
-    var stripCardWidth: CGFloat { max(65, 156 * gridZoom.scale) }
 
     var contentRows: Int {
-        let occupied = placements.map(\.cell.row).max() ?? -1
-        return min(Self.maximumRows, max(editing ? 3 : 1, occupied + 2))
+        let lastManual = grid.pins.map(\.cell.row).max() ?? -1
+        let lastAutomatic = automaticCards.map(\.cell.row).max() ?? -1
+        return min(Self.maximumRows, max(editing ? 3 : 1, max(lastManual, lastAutomatic) + 2))
     }
 
     var rows: Int {
@@ -723,21 +783,29 @@ final class Board: ObservableObject {
         if next != gridZoom { gridZoom = next }
     }
 
-    func toggleOpenCards() {
-        openCardsCollapsed.toggle()
-        if let selected, !matches.contains(where: { $0.id == selected }) { selectSearchResult() }
-    }
-
     var matches: [BoardCard] {
-        let pins = visiblePlacements.sorted { $0.cell < $1.cell }.compactMap { entry -> BoardCard? in
-            pinnedTargets[entry.spaceID].map { BoardCard(space: $0, placement: entry) }
-        }
-        return pins.filter { matchesSearch($0.space) || windows(for: $0).contains(where: matchesSearch) }
-            + (openCardsCollapsed ? [] : openCards)
+        let cards = grid.cards
+        guard !query.isEmpty else { return cards }
+        return cards.filter { matchesSearch($0.space) || windows(for: $0).contains(where: matchesSearch) }
     }
 
-    var visiblePlacements: [Placement] {
-        placements.filter { showsCard(DisplayReturn.key(for: $0)) }
+    var visiblePlacements: [Placement] { grid.pins }
+    var automaticCards: [BoardCard] { grid.automatic }
+
+    private struct Grid {
+        let columns: Int
+        let pins: [Placement]
+        let automatic: [BoardCard]
+        let cards: [BoardCard]
+    }
+
+    private var previousOccupants: [Cell: String] = [:]
+    private var gridCache: Grid?
+    private var grid: Grid {
+        if let gridCache { return gridCache }
+        let result = makeGrid()
+        gridCache = result
+        return result
     }
 
     private func showsCard(_ key: String) -> Bool {
@@ -746,32 +814,90 @@ final class Board: ObservableObject {
     }
 
     func hiddenPin(at cell: Cell) -> Placement? {
-        placements.first { $0.cell == cell && !showsCard(DisplayReturn.key(for: $0)) }
+        let visible = visiblePlacements.first { $0.cell == cell }
+        return placements.first { $0.cell == cell && $0.displaced != true && $0.spaceID != visible?.spaceID }
     }
 
-    var openCards: [BoardCard] {
-        let pins = visiblePlacements
+    private func makeGrid() -> Grid {
+        let pins = placements.filter { showsCard(DisplayReturn.key(for: $0)) }
         let represented = Set(pins.compactMap { pinnedTargets[$0.spaceID]?.id })
         let pinnedApps = connectedPinnedApps.union(pins.filter { $0.kind != .window }.compactMap(\.bundleID))
         var matches: [String: [Space]] = [:]
         var order: [(id: String, representsWindow: Bool)] = []
-        for space in spaces where !represented.contains(space.id) && matchesSearch(space) {
+        for space in spaces where !represented.contains(space.id) {
             let representsWindow = space.bundleID.map(pinnedApps.contains) == true
-            // A second window of a pinned app belongs in the strip on its actual display.
+            // A second window of a pinned app belongs on its actual display.
             guard representsWindow || showsCard(DisplayReturn.key(for: space)) else { continue }
             let id = representsWindow ? space.id : BoardCard.groupID(bundleID: space.bundleID, spaceID: space.id)
             if matches[id] == nil { order.append((id, representsWindow)) }
             matches[id, default: []].append(space)
         }
-        return order.compactMap { group in
-            guard let candidates = matches[group.id] else { return nil }
-            let space = group.representsWindow ? candidates.first : preferredWindow(in: candidates)
-            return space.map { BoardCard(space: $0, representsWindow: group.representsWindow) }
+
+        // Derive positions from the whole display before search. Only user edits go to disk.
+        let liveGroups = Set(order.map(\.id))
+        var anchors: [Placement] = []
+        var overflow: [Placement] = []
+        var occupied = Set<Cell>()
+        func priority(_ pin: Placement) -> Int {
+            if pinnedTargets[pin.spaceID] == nil { return pin.displaced == true ? 4 : 3 }
+            if previousOccupants[pin.cell] == pin.selectionID { return 0 }
+            return pin.displaced == true ? 2 : 1
         }
+        for pin in pins.sorted(by: { priority($0) < priority($1) }) {
+            guard pinnedTargets[pin.spaceID] != nil || showsInactiveCards else { continue }
+            if previousOccupants[pin.cell].map(liveGroups.contains) == true || !occupied.insert(pin.cell).inserted {
+                overflow.append(pin)
+            } else {
+                anchors.append(pin)
+            }
+        }
+        let lastColumn = anchors.map(\.cell.column).max() ?? -1
+        let width = min(Self.maximumColumns, max(preferredColumns, lastColumn + 1 + (editing ? 1 : 0)))
+        let left = anchors.map(\.cell.column).min() ?? 0
+        let firstRow = (anchors.map(\.cell.row).max() ?? -1) + 1
+        var row = firstRow, column = left
+        var fallback = 0
+        func nextCell() -> Cell? {
+            while row < Self.maximumRows {
+                let cell = Cell(row: row, column: column)
+                column += 1
+                if column == width {
+                    column = left
+                    row += 1
+                }
+                if occupied.insert(cell).inserted { return cell }
+            }
+            // A saved layout can already occupy the last supported row.
+            while fallback < width * Self.maximumRows {
+                let cell = Cell(row: fallback / width, column: fallback % width)
+                fallback += 1
+                if occupied.insert(cell).inserted { return cell }
+            }
+            return nil
+        }
+        let automatic = order.compactMap { group -> BoardCard? in
+            guard let candidates = matches[group.id],
+                  let space = group.representsWindow ? candidates.first : preferredWindow(in: candidates),
+                  let cell = nextCell() else { return nil }
+            return BoardCard(space: space, cell: cell, representsWindow: group.representsWindow)
+        }
+        // Only project a different cell into the view. Never write these temporary
+        // coordinates into a display layout, a profile or the shortcut registry.
+        for var pin in overflow {
+            if pin.cell.column >= width || !occupied.insert(pin.cell).inserted {
+                guard let cell = nextCell() else { break }
+                pin.cell = cell
+            }
+            anchors.append(pin)
+        }
+        let placed = anchors.compactMap { entry in
+            pinnedTargets[entry.spaceID].map { BoardCard(space: $0, placement: entry) }
+        }
+        return Grid(columns: width, pins: anchors, automatic: automatic, cards: (placed + automatic).sorted { $0.cell < $1.cell })
     }
 
     func windows(for card: BoardCard) -> [Space] {
-        if card.representsWindow || card.placement?.kind == .window { return [card.space] }
+        if card.representsWindow { return [card.space] }
         guard let bundle = card.space.bundleID else { return [] }
         let windows = windowsByBundle[bundle] ?? []
         if card.placement == nil { return windows.filter { !reservedForWindowPin($0) } }
@@ -787,7 +913,7 @@ final class Board: ObservableObject {
 
     func target(for id: String) -> Space? {
         if id.hasPrefix("pin:") { return pinnedTargets[String(id.dropFirst(4))] }
-        if id.hasPrefix("app:") { return openCards.first { $0.id == id }?.space }
+        if id.hasPrefix("app:") { return automaticCards.first { $0.id == id }?.space }
         return spaces.first { $0.id == id } ?? allLiveSpaces.first { $0.id == id }
     }
 
@@ -833,11 +959,7 @@ final class Board: ObservableObject {
     }
 
     func step(row deltaRow: Int, column deltaColumn: Int) {
-        let pins = matches.compactMap { card in card.placement.map { (id: card.id, cell: $0.cell) } }
-        let list = (openCardsCollapsed ? [] : openCards).enumerated().map { index, card in
-            (id: card.id, cell: Cell(row: rows, column: index))
-        }
-        let cells = pins + list
+        let cells = matches
         guard let selected, let start = cells.first(where: { $0.id == selected })?.cell
         else { selectSearchResult(); return }
 
@@ -856,22 +978,48 @@ final class Board: ObservableObject {
         if let next { self.selected = next.id }
     }
 
-    func move(_ id: String, to cell: Cell) {
-        guard canWrite,
-              (0..<columns).contains(cell.column), (0..<rows).contains(cell.row),
-              let index = placements.firstIndex(where: { $0.spaceID == id }),
-              placements[index].cell != cell else { return }
-        var reordered = placements
-        relocate(&reordered, index: index, to: cell)
-        placements = reordered
-        save(gridChanged: true)
+    private func manualPlacement(for card: BoardCard, at cell: Cell) -> Placement {
+        needsWindowPin(card.space) ? .windowPin(card.space, at: cell) : placement(for: card.space, at: cell)
     }
 
-    private func relocate(_ layout: inout [Placement], index: Int, to cell: Cell) {
-        if let other = layout.firstIndex(where: { $0.cell == cell }) {
-            layout[other].cell = layout[index].cell
+    // Commit both sides of a swap together, including a card that was positioned automatically.
+    func move(_ id: String, to cell: Cell) {
+        guard canWrite, (0..<columns).contains(cell.column), (0..<rows).contains(cell.row) else { return }
+        let visible = visiblePlacements
+        let automatic = automaticCards
+        var layout = placements
+        let source: Int
+        if let index = layout.firstIndex(where: { $0.selectionID == id }) {
+            source = index
+        } else if let card = automatic.first(where: { $0.id == id }) {
+            if let old = visible.first(where: { $0.cell == cell }), old.kind == .window,
+               old.bundleID == card.space.bundleID, pinnedTargets[old.spaceID] == nil,
+               needsWindowPin(card.space), assign(card.space, to: cell) {
+                recording = nil
+                selected = old.selectionID
+                return
+            }
+            source = layout.count
+            layout.append(manualPlacement(for: card, at: card.cell))
+        } else { return }
+        let origin = visible.first { $0.selectionID == id }?.cell ?? layout[source].cell
+        guard origin != cell else { return }
+        if let target = visible.first(where: { $0.cell == cell }),
+           let other = layout.firstIndex(where: { $0.spaceID == target.spaceID }) {
+            layout.place(other, at: origin)
+        } else if let other = automatic.first(where: { $0.cell == cell }) {
+            layout.append(manualPlacement(for: other, at: origin))
+            layout.place(layout.count - 1, at: origin)
         }
-        layout[index].cell = cell
+        layout.place(source, at: cell)
+        guard Self.validPlacements(layout) else { return }
+        recording = nil
+        previousOccupants.removeValue(forKey: origin)
+        previousOccupants.removeValue(forKey: cell)
+        placements = layout
+        updateTargets()
+        selected = layout[source].selectionID
+        save(gridChanged: true)
     }
 
     private func pin(for space: Space) -> Placement? {
@@ -899,11 +1047,14 @@ final class Board: ObservableObject {
         guard canWrite,
               (0..<columns).contains(cell.column), (0..<rows).contains(cell.row) else { return false }
         let windowPin = needsWindowPin(space)
-        if windowPin, let index = placements.firstIndex(where: { $0.cell == cell && $0.kind == .window &&
-            $0.bundleID == space.bundleID && pinnedTargets[$0.spaceID] == nil
-        }) {
+        let visible = visiblePlacements.first { $0.cell == cell }
+        if windowPin, let visible, visible.kind == .window, visible.bundleID == space.bundleID,
+           pinnedTargets[visible.spaceID] == nil,
+           let index = placements.firstIndex(where: { $0.spaceID == visible.spaceID }) {
             placements[index].windowIdentity = space.windowIdentity
             placements[index].name = space.name
+            placements.place(index, at: cell)
+            previousOccupants.removeValue(forKey: cell)
             updateTargets()
             save(gridChanged: true)
             return true
@@ -912,16 +1063,18 @@ final class Board: ObservableObject {
             if pin.kind == .window { return windowPin && pin.windowIdentity == space.windowIdentity }
             return !windowPin && (pin.spaceID == space.id || (space.bundleID != nil && pin.bundleID == space.bundleID))
         }
-        if let occupant = placements.firstIndex(where: { $0.cell == cell }), !sameTarget(placements[occupant]) {
-            guard !showsCard(DisplayReturn.key(for: placements[occupant])) else { return false }
-            placements.remove(at: occupant)
-        }
-        if let index = placements.firstIndex(where: sameTarget) {
-            placements[index].cell = cell
-            placements[index].windowIdentity = space.windowIdentity
+        if let visible, !sameTarget(visible) { return false }
+        var layout = placements
+        if let index = layout.firstIndex(where: sameTarget) {
+            layout.place(index, at: cell)
+            layout[index].windowIdentity = space.windowIdentity
         } else {
-            placements.append(windowPin ? .windowPin(space, at: cell) : placement(for: space, at: cell))
+            layout.append(windowPin ? .windowPin(space, at: cell) : placement(for: space, at: cell))
+            layout.place(layout.count - 1, at: cell)
         }
+        guard Self.validPlacements(layout) else { return false }
+        previousOccupants.removeValue(forKey: cell)
+        placements = layout
         updateTargets()
         save(gridChanged: true)
         return true
@@ -930,7 +1083,7 @@ final class Board: ObservableObject {
     func removePin(_ placement: Placement) {
         guard canWrite, let index = placements.firstIndex(where: { $0.spaceID == placement.spaceID }) else { return }
         let removedTarget = pinnedTargets[placement.spaceID]
-        if recording == placement.spaceID { recording = nil }
+        if recording == placement.selectionID { recording = nil }
         placements.remove(at: index)
         updateTargets()
         if selected == placement.selectionID, removedTarget.map({ selectSpace($0.id) }) != true {
@@ -950,7 +1103,7 @@ final class Board: ObservableObject {
     }
 
     func displayedShortcut(for placement: Placement) -> Shortcut? {
-        if recording == placement.spaceID, let shortcutDraft { return shortcutDraft }
+        if recording == placement.selectionID, let shortcutDraft { return shortcutDraft }
         return placement.shortcut
     }
 
@@ -985,20 +1138,33 @@ final class Board: ObservableObject {
     }
 
     private func saveShortcut(_ shortcut: Shortcut) {
-        guard canWrite, let recording, let index = placements.firstIndex(where: { $0.spaceID == recording }) else { return }
+        guard canWrite, let recording else { return }
         guard !Toolkit.shared.actions.bindings.values.contains(where: { $0.matches(shortcut) }) else {
             status = localized("This shortcut is already in use in PultKit.")
             return
         }
         var updated = placements
+        let index: Int
+        if let existing = updated.firstIndex(where: { $0.selectionID == recording }) {
+            index = existing
+        } else if let card = automaticCards.first(where: { $0.id == recording }) {
+            index = updated.count
+            updated.append(manualPlacement(for: card, at: card.cell))
+            updated.place(index, at: card.cell)
+            guard Self.validPlacements(updated) else { return }
+        } else { return }
         for other in updated.indices where other != index && updated[other].shortcut?.matches(shortcut) == true {
             updated[other].shortcut = nil
         }
         updated[index].shortcut = shortcut
+        let added = updated.count != placements.count
+        if added { previousOccupants.removeValue(forKey: updated[index].cell) }
         placements = updated
+        if added { updateTargets() }
+        selected = updated[index].selectionID
         self.recording = nil
         status = nil
-        save()
+        save(gridChanged: added)
     }
 
     func setBoardShortcut(code: UInt16, flags: CGEventFlags, characters: String) {
@@ -1023,7 +1189,7 @@ final class Board: ObservableObject {
     }
 
     func clearShortcut() {
-        guard let recording, let index = placements.firstIndex(where: { $0.spaceID == recording }) else { return }
+        guard let recording, let index = placements.firstIndex(where: { $0.selectionID == recording }) else { return }
         placements[index].shortcut = nil
         self.recording = nil
         status = nil
@@ -1033,8 +1199,7 @@ final class Board: ObservableObject {
     private func save(gridChanged: Bool = false) {
         guard canWrite else { return }
         if let saveDisplay {
-            let layout = DisplayLayout(placements: placements.sorted { $0.cell < $1.cell }, zoom: gridZoom.rawValue,
-                                       openCardsCollapsed: openCardsCollapsed)
+            let layout = DisplayLayout(placements: placements.sorted { $0.cell < $1.cell }, zoom: gridZoom.rawValue)
             if saveDisplay(layout) {
                 if gridChanged { gridDidChange?() }
             } else {

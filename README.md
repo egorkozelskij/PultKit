@@ -103,19 +103,20 @@ Choose the app’s language in **System Settings → General → Language & Regi
 | Move the selection | Use arrows, Tab, or Shift+Tab |
 | Switch | Click a card or press Return |
 | Dismiss | Press Esc or click outside the palette |
-| Move a pinned card | Drag it to another cell. In Edit Layout, you can also select **Move** and choose the destination |
+| Move a card | Drag it to another cell. In Edit Layout, you can also select **Move** and choose the destination |
 | Set a shortcut | In edit mode, click the card, then press the desired keys. Include Command, Option, or Control |
 | Remove a shortcut | In edit mode, select the card and choose **Remove shortcut** |
 
-### Pin and arrange your workspaces
+### Arrange your workspaces
 
-1. On a fresh install, the grid starts empty. Drag an app or desktop from **Open apps and desktops** into any empty cell. The strip scrolls horizontally. Click its heading to collapse it to one line. PultKit remembers that choice. Other windows of a pinned app appear individually in the strip on their current display. Click one to focus that window. Tabs in one full-screen window count as one window. Drag another window to an empty cell to pin it separately. If you close it, drag another window of the same app onto the dimmed card to reuse its shortcut. Drag a pinned card back onto the strip or its collapsed heading to free the cell.
-2. Drag a pinned card to rearrange it at any time. To assign a shortcut, click the sliders icon, select a pinned card, then press a combination with Command, Option, or Control. Click **Done** when finished.
-3. Shortcuts appear at the top right of a card. The number under an app icon counts its open windows. Right-click the card and choose **Windows** to pick one. A dimmed icon and red dot mark a pinned app without an open window. Its cell and shortcut are kept.
+1. Open apps and desktops appear in one grid, starting at the top left. Once you arrange cards, PultKit places the rest one row below your lowest card. Each new row starts in the leftmost column you used. Search keeps the cards in place.
+2. Drag a card to save its position, or drop it on another card to swap them. To save a shortcut and the card’s position, click the sliders icon, select any card, and press a combination with Command, Option, or Control. Click **Done** when finished.
+3. Shortcuts appear at the top right of a card. The number under an app icon counts its open windows. Right-click the card and choose **Windows** to pick one.
+4. Cards with no open window are hidden by default. Click the eye icon to the left of the zoom controls or enable **Settings → General → Show inactive cards** to see them with a red dot. The setting applies to all displays. PultKit keeps the position and shortcut. If the cell is occupied when the app returns, the current occupant stays in place and the returning card goes into an automatic row.
 
-![Edit Layout at 100%, with visible empty cells, the Done button, and the horizontal strip of open apps and desktops](docs/images/board-edit.webp)
+![Edit Layout at 100% with two arranged rows and an automatic third row](docs/images/board-edit.webp)
 
-To record a two-step shortcut, press both combinations within 800 ms of each other. Several cards can share the first step, for example `⌘⇧1 → ⌘⇧2` and `⌘⇧1 → ⌘⇧3`. To save a single shortcut, wait or press Return. Press Esc after selecting a card, before entering a shortcut, to unpin it.
+To record a two-step shortcut, press both combinations within 800 ms of each other. Several cards can share the first step, for example `⌘⇧1 → ⌘⇧2` and `⌘⇧1 → ⌘⇧3`. To save a single shortcut, wait or press Return. To clear a saved position and shortcut, select the card in edit mode and press Esc before typing. Open items return to automatic placement.
 
 Shortcut hints are enabled by default. Hold the starting modifiers to see cards with matching shortcuts. The first key narrows the list, and the second opens the assigned Space. If the first step has its own Space and every continuation uses the same modifiers, releasing any of those modifiers opens that Space immediately. If a continuation uses different modifiers, you have 800 ms after releasing them to enter the second step. Turn off **Show shortcut hints while holding modifiers** in **Settings → Shortcuts** to open the single-step Space on keypress while still allowing 800 ms for the second step.
 
@@ -131,9 +132,9 @@ In **Settings → General**, turn on **Expand the board to fill the display** to
 
 **50% · Compact cards with thumbnails off**
 
-![PultKit at 50% with icons, more columns, and the open-app strip collapsed](docs/images/board-compact.webp)
+![Compact grid at 50% with icons and more columns](docs/images/board-compact.webp)
 
-**150% · Large thumbnails with the open-app strip collapsed**
+**150% · Large thumbnails**
 
 ![PultKit at 150% with large thumbnails, a prominent shortcut badge, and the app window count below its icon](docs/images/board-large.webp)
 
@@ -149,9 +150,9 @@ Enable **Show Space thumbnails** in **Settings → General** and grant screen re
 
 PultKit uses a shared grid by default. To arrange each monitor independently, enable **Settings → General → Use a separate grid on each display**. The first time you enable it, PultKit sorts existing pins by their current display. Pins it cannot associate with an open Space go on the primary display. The shared and per-display layouts are saved separately.
 
-With separate grids, a four-finger swipe up opens a panel on each connected monitor. Each panel shows its own pins, open apps, desktops, zoom, and strip state. Each app has one card across the connected displays. Use the card’s **Windows** menu to reach its other windows. If two displays use the same shortcut for different apps, PultKit tries the focused display first, then the others.
+With separate grids, a four-finger swipe up opens a panel on each connected monitor. Each display has its own layout, automatic rows and zoom. Extra windows of an arranged app appear on the display where they are open. Tabs in one full-screen window count as one window. If two displays use the same shortcut, PultKit tries the focused display first, then the others.
 
-The **Open apps and desktops** strip stays visible on each panel, even when it is empty or collapsed. Drag a card onto a free cell on another monitor to move the window or desktop and transfer its pin. Its shortcut follows if the destination grid has no conflicting assignment. Drop it on the target strip to move it without pinning. A preview follows the pointer, and a blue outline marks the target display. PultKit focuses the transferred window and keeps the panels open for further moves.
+Drag a card onto a free cell on another display to move the window or desktop and save its position. Its shortcut follows if available. A preview follows the pointer, and a blue outline marks the target display. PultKit focuses the transferred window and keeps the panels open for further moves.
 
 **Blur the background behind the board** in **Settings → General** controls the background on the displays where the board is open.
 
@@ -202,7 +203,7 @@ renderer=build/Local.noindex/PultKit.app/Contents/MacOS/PultKit
 for view in board board-edit board-compact board-large; do
   case "$view" in
     board) set -- ;;
-    board-edit) set -- --editing ;;
+    board-edit) set -- --editing --show-inactive ;;
     board-compact) set -- --compact ;;
     board-large) set -- --large ;;
   esac

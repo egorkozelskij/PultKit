@@ -20,7 +20,7 @@
 "Enable ⌘Tab" = "启用 ⌘Tab";
 "Allow keyboard shortcuts" = "允许全局快捷键";
 "Row %d, column %d" = "第 %d 行，第 %d 列";
-"Press a shortcut for “%@” or Esc to unpin." = "请按下要为「%@」设置的快捷键，或按 Esc 取消固定。";
+"Press a shortcut for “%@” or Esc to reset." = "为“%@”设置快捷键，或按 Esc 重置。";
 "The saved layout could not be read. The original file was kept." = "无法读取已保存的布局，原文件已保留。";
 "Include ⌘, ⌥ or ⌃ in the shortcut." = "快捷键必须包含 ⌘、⌥ 或 ⌃。";
 "This shortcut is reserved for opening the board." = "此快捷键已用于打开面板。";
@@ -58,6 +58,8 @@
 "The donation page hasn’t been set up yet." = "捐助页面尚未设置。";
 "Shortcuts" = "快捷键";
 "Trackpad" = "触控板";
+"Show inactive cards" = "显示未运行应用的卡片";
+"Hide inactive cards" = "隐藏未运行应用的卡片";
 "Show display names on cards" = "在卡片上显示显示器名称";
 "Use a separate grid on each display" = "每台显示器使用独立网格";
 "Expand the board to fill the display" = "让面板铺满显示器";
@@ -80,8 +82,8 @@
 "Show Space thumbnails" = "显示空间缩略图";
 "Allow screen recording for thumbnails" = "允许录制屏幕以生成缩略图";
 "Move to display" = "移到显示器";
-"Drop on the grid to pin or move a card." = "将卡片拖到网格中即可固定或移动。";
-"Drop on the open apps strip to unpin." = "将卡片拖到下方列表即可取消固定。";
+"Drop on a card to swap positions." = "拖到另一张卡片上即可交换位置。";
+"Reset position and shortcut" = "重置位置和快捷键";
 "Zoom out" = "缩小";
 "Zoom in" = "放大";
 "Reset grid zoom" = "重置网格缩放";
@@ -92,17 +94,13 @@
 "This shortcut is already in use in PultKit." = "此快捷键已在 PultKit 中使用。";
 "Enable the board shortcut" = "启用打开面板的快捷键";
 "Could not switch directly. Click the card to try with Mission Control." = "无法直接切换。请点击卡片，通过调度中心切换。";
-"Open apps and desktops" = "已打开的应用和桌面";
-"No unpinned apps or desktops" = "没有未固定的应用或桌面";
-"Collapsed" = "已折叠";
-"Expanded" = "已展开";
-"Drag pinned cards to rearrange them." = "拖动固定的卡片即可调整位置。";
+"Drag to rearrange. Click a card to assign a shortcut." = "拖动卡片调整位置，点击卡片设置快捷键。";
 "No open window" = "没有打开的窗口";
 "Remove from grid" = "从网格移除";
 "Windows" = "窗口";
 "Window %d" = "窗口 %d";
 "Choose a cell for “%@”" = "为“%@”选择单元格";
-"Select an app or desktop below, then choose a cell. Drag pinned cards to rearrange them." = "在下方选择应用或桌面，再选择单元格。拖动固定的卡片即可调整位置。";
+"Press a shortcut or Esc to cancel." = "按下快捷键，或按 Esc 取消。";
 
 "Sync grid order with Mission Control" = "将网格顺序同步到调度中心";
 "Pinned Spaces come first, left to right and row by row on each display. Other Spaces follow in their existing order." = "每台显示器先按从左到右、从上到下的顺序排列已固定的空间，其余空间按原顺序排在后面。";

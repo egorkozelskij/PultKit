@@ -3,7 +3,6 @@ import Foundation
 struct DisplayLayout: Codable, Equatable {
     var placements: [Placement] = []
     var zoom: Int = GridZoom.standard.rawValue
-    var openCardsCollapsed = false
 }
 
 struct DisplayReturn: Codable, Equatable {
@@ -105,7 +104,7 @@ final class DisplayLayouts {
         }
     }
 
-    func recordManualMove(from source: Space, of moved: Space, to display: String, drop: BoardDropTarget?,
+    func recordManualMove(from source: Space, of moved: Space, to display: String, drop: Cell?,
                           connected: Set<String>, replacingHiddenPin: String?, asWindow: Bool = false) -> Bool {
         // A secondary window owns its cell, never the primary app's shortcut or display preference.
         let sourceKey: String
@@ -124,20 +123,19 @@ final class DisplayLayouts {
         let keys = Set([sourceKey, key])
         let sourcePin = layout(for: source.displayID).placements.first { DisplayReturn.key(for: $0) == sourceKey }
         let existing = layout(for: display).placements.first { keys.contains(DisplayReturn.key(for: $0)) }
-        if case .cell(let cell) = drop, existing == nil,
-           layout(for: display).placements.contains(where: { $0.cell == cell && $0.spaceID != replacingHiddenPin }) {
+        if let cell = drop, existing == nil,
+           layout(for: display).placements.contains(where: { $0.cell == cell && $0.displaced != true && $0.spaceID != replacingHiddenPin }) {
             return false
         }
         return update {
             var destination = $0.grids[display] ?? DisplayLayout()
-            if case .cell(let cell) = drop {
+            if let cell = drop {
                 destination.placements.removeAll { keys.contains(DisplayReturn.key(for: $0)) }
-                if let occupant = destination.placements.firstIndex(where: { $0.cell == cell }) {
-                    if let existing, existing.cell != cell {
-                        destination.placements[occupant].cell = existing.cell
-                    } else if destination.placements[occupant].spaceID == replacingHiddenPin {
-                        destination.placements.remove(at: occupant)
-                    }
+                if let existing, existing.cell != cell,
+                   let occupant = destination.placements.firstIndex(where: {
+                       $0.cell == cell && $0.displaced != true && $0.spaceID != replacingHiddenPin
+                   }) {
+                    destination.placements.place(occupant, at: existing.cell)
                 }
                 let shortcut = sourcePin?.shortcut ?? existing?.shortcut
                 let available = shortcut.flatMap { binding in
@@ -147,8 +145,7 @@ final class DisplayLayouts {
                     bundleID: moved.bundleID, name: moved.name, cell: cell, shortcut: available,
                     windowIdentity: moved.windowIdentity,
                     kind: asWindow ? .window : (moved.bundleID == nil ? .desktop : .application)))
-            } else if drop == .openCards {
-                destination.placements.removeAll { keys.contains(DisplayReturn.key(for: $0)) }
+                destination.placements.place(destination.placements.count - 1, at: cell)
             } else if let existing, let index = destination.placements.firstIndex(of: existing) {
                 destination.placements[index].windowIdentity = moved.windowIdentity
             }
@@ -298,7 +295,7 @@ final class DisplayLayouts {
                       !layout.placements.contains(where: { $0.spaceID == moved.id }) else { continue }
                 let old = layout.placements[index]
                 layout.placements[index] = Placement(spaceID: moved.id, bundleID: nil, name: moved.name,
-                                                     cell: old.cell, shortcut: old.shortcut, kind: .desktop)
+                                                     cell: old.cell, shortcut: old.shortcut, kind: .desktop, displaced: old.displaced)
                 $0.grids[id] = layout
             }
         }

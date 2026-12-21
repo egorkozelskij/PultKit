@@ -20,7 +20,7 @@
 "Enable ⌘Tab" = "Enable ⌘Tab";
 "Allow keyboard shortcuts" = "Allow keyboard shortcuts";
 "Row %d, column %d" = "Row %d, column %d";
-"Press a shortcut for “%@” or Esc to unpin." = "Press a shortcut for “%@” or Esc to unpin.";
+"Press a shortcut for “%@” or Esc to reset." = "Press a shortcut for “%@” or Esc to reset.";
 "The saved layout could not be read. The original file was kept." = "The saved layout could not be read. The original file was kept.";
 "Include ⌘, ⌥ or ⌃ in the shortcut." = "Include ⌘, ⌥ or ⌃ in the shortcut.";
 "This shortcut is reserved for opening the board." = "This shortcut is reserved for opening the board.";
@@ -58,6 +58,8 @@
 "The donation page hasn’t been set up yet." = "The donation page hasn’t been set up yet.";
 "Shortcuts" = "Shortcuts";
 "Trackpad" = "Trackpad";
+"Show inactive cards" = "Show inactive cards";
+"Hide inactive cards" = "Hide inactive cards";
 "Show display names on cards" = "Show display names on cards";
 "Use a separate grid on each display" = "Use a separate grid on each display";
 "Expand the board to fill the display" = "Expand the board to fill the display";
@@ -80,8 +82,8 @@
 "Show Space thumbnails" = "Show Space thumbnails";
 "Allow screen recording for thumbnails" = "Allow screen recording for thumbnails";
 "Move to display" = "Move to display";
-"Drop on the grid to pin or move a card." = "Drop on the grid to pin or move a card.";
-"Drop on the open apps strip to unpin." = "Drop on the open apps strip to unpin.";
+"Drop on a card to swap positions." = "Drop on a card to swap positions.";
+"Reset position and shortcut" = "Reset position and shortcut";
 "Zoom out" = "Zoom out";
 "Zoom in" = "Zoom in";
 "Reset grid zoom" = "Reset grid zoom";
@@ -92,17 +94,13 @@
 "This shortcut is already in use in PultKit." = "This shortcut is already in use in PultKit.";
 "Enable the board shortcut" = "Enable the board shortcut";
 "Could not switch directly. Click the card to try with Mission Control." = "Could not switch directly. Click the card to try with Mission Control.";
-"Open apps and desktops" = "Open apps and desktops";
-"No unpinned apps or desktops" = "No unpinned apps or desktops";
-"Collapsed" = "Collapsed";
-"Expanded" = "Expanded";
-"Drag pinned cards to rearrange them." = "Drag pinned cards to rearrange them.";
+"Drag to rearrange. Click a card to assign a shortcut." = "Drag to rearrange. Click a card to assign a shortcut.";
 "No open window" = "No open window";
 "Remove from grid" = "Remove from grid";
 "Windows" = "Windows";
 "Window %d" = "Window %d";
 "Choose a cell for “%@”" = "Choose a cell for “%@”";
-"Select an app or desktop below, then choose a cell. Drag pinned cards to rearrange them." = "Select an app or desktop below, then choose a cell. Drag pinned cards to rearrange them.";
+"Press a shortcut or Esc to cancel." = "Press a shortcut or Esc to cancel.";
 
 "Sync grid order with Mission Control" = "Sync grid order with Mission Control";
 "Pinned Spaces come first, left to right and row by row on each display. Other Spaces follow in their existing order." = "Pinned Spaces come first, left to right and row by row on each display. Other Spaces follow in their existing order.";

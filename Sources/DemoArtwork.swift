@@ -5,6 +5,7 @@ import SwiftUI
 enum DemoArtwork {
     static func render(to file: URL, arguments: [String]) throws {
         let board = Board(demo: true)
+        board.showsInactiveCards = arguments.contains("--show-inactive")
         let previews = SpacePreviews(
             demoImages: arguments.contains("--compact") || arguments.contains(where: { $0.hasPrefix("--module") })
                 ? [:] : thumbnailImages(for: board.spaces))
@@ -27,21 +28,19 @@ enum DemoArtwork {
             host.layoutSubtreeIfNeeded()
             window.setContentSize(kit.menuSize)
         } else if arguments.contains("--settings") || arguments.contains("--support")
-            || arguments.contains("--modules")
+            || arguments.contains("--modules") || arguments.contains("--general")
         {
-            window = settingsWindow(
-                board: board, previews: previews, support: arguments.contains("--support"),
-                modules: arguments.contains("--modules"))
+            let page: SettingsView.Page = arguments.contains("--support") ? .support :
+                arguments.contains("--modules") ? .modules : arguments.contains("--general") ? .general : .shortcuts
+            window = settingsWindow(board: board, previews: previews, page: page)
             window.appearance = NSAppearance(named: arguments.contains("--light") ? .aqua : .darkAqua)
         } else {
             board.editing = arguments.contains("--editing")
             if arguments.contains("--compact") {
                 board.gridZoom = .small
                 board.thumbnailsEnabled = false
-                board.toggleOpenCards()
             } else if arguments.contains("--large") {
                 board.gridZoom = .largest
-                board.toggleOpenCards()
             }
             board.showsDisplayNames = !board.editing && board.gridZoom != .small
             window = boardWindow(board: board, previews: previews)
@@ -58,14 +57,14 @@ enum DemoArtwork {
         try data.write(to: file, options: .atomic)
     }
 
-    private static func settingsWindow(board: Board, previews: SpacePreviews, support: Bool, modules:Bool) -> NSWindow {
+    private static func settingsWindow(board: Board, previews: SpacePreviews, page: SettingsView.Page) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 430),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.title = localized("PultKit Settings")
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = NSHostingView(rootView: SettingsView(
-            board: board, previews: previews, selectedPage: support ? .support : modules ? .modules:.shortcuts,
+            board: board, previews: previews, selectedPage: page,
             setKeyboard: { _ in }, setLogin: { _ in }, requestControlAccess: {}, requestKeyboardAccess: {},
             updateGestures: {}, updateThumbnails: {}
         ).environment(\.locale, Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")))

@@ -117,6 +117,7 @@ struct SettingsView: View {
                     Text(error).font(.callout).foregroundStyle(.secondary)
                 }
                 Toggle("Show display names on cards", isOn: $board.showsDisplayNames)
+                Toggle("Show inactive cards", isOn: $board.showsInactiveCards)
                 Toggle("Use a separate grid on each display", isOn: $board.separateDisplays)
                     .onChange(of: board.separateDisplays) { updateDisplayLayout() }
                 Toggle("Expand the board to fill the display", isOn: $board.fillsDisplay)
